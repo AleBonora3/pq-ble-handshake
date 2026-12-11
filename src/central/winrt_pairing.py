@@ -32,6 +32,18 @@ class PairingError(RuntimeError):
     """Pairing failed or its ceremony could not be verified."""
 
 
+async def confirm_numeric_comparison_on_dk(pin: str) -> bool:
+    """Ask the operator to compare the Windows and Nordic DK codes."""
+    print()
+    print("=" * 56)
+    print(f"  SMP NUMERIC COMPARISON (Windows shows): {pin}")
+    print("  The nRF54L15 DK prints its own value on UART.")
+    print("  On the DK: BUTTON 0 = accept, BUTTON 1 = reject.")
+    print("=" * 56)
+    answer = await read_console_line("Do BOTH values match? Type 'yes' to accept, 'no' to reject: ")
+    return answer.strip().lower() in ("y", "yes")
+
+
 @dataclass(frozen=True)
 class PairingState:
     is_paired: bool

@@ -2,6 +2,10 @@
 
 **Post-quantum protected communication over Bluetooth Low Energy on resource-constrained embedded hardware.**
 
+**Reusing PQ-BLE in a new project?** Start with the [v1.3 integration guide](docs/porting-v13.md) for the C source list, platform dependencies and Windows client. The current demo authenticates a session and exchanges two encrypted PING/PONG pairs. The [v1.3 specification and hardware observations](docs/research/v1.3-protocol-specification.md) describe the tested Windows and Nordic setup.
+
+**v1.3.1 maintenance update.** The Windows client loads the shared Numeric Comparison prompt directly. In the session runner, the SAS prompt and hybrid traffic adapter load only for v0.8. The Nordic build includes the CP2 diagnostic source only for v1.0 and v1.1. The Windows demo uses [requirements-runtime.txt](requirements-runtime.txt), and the development environment uses [requirements.txt](requirements.txt). The protocol version on the wire is still `0x13`.
+
 PQ-BLE-HANDSHAKE is a research proof of concept built around a **Windows PC Central** and an **nRF54L15 DK Peripheral**. It contains two completed, hardware-validated BLE/PQ protocol architectures and a completed experimental comparison between them:
 
 - **v0.7** — application-level hybrid **ML-KEM-768 + ephemeral P-256 ECDH**, application SAS/FINISHED authentication, and AES-256-GCM traffic;

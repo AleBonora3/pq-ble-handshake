@@ -14,19 +14,21 @@ set(MLKEM_NATIVE_DIR
 
 target_sources(app PRIVATE ${MLKEM_NATIVE_DIR}/mlkem_native.c)
 if(CONFIG_PQ_PROFILE_V12_SECURITY OR CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
-  target_sources(app PRIVATE src/v12_main.c src/pq_v12.c src/pq_v1_security.c)
-  target_sources_ifdef(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH app PRIVATE
-    src/pq_v13.c src/pq_v13_provision.c)
+    target_sources(app PRIVATE src/v12_main.c src/pq_v12.c src/pq_v1_security.c)
+    target_sources_ifdef(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH app PRIVATE
+        src/pq_v13.c
+        src/pq_v13_provision.c
+    )
 else()
-target_sources(app PRIVATE
-    src/main.c
-    src/mlkem_session.c
-    src/mlkem_selftest.c
-    src/pq_secure_channel.c
-    src/pq_phase5.c
-    src/pq_phase6.c
-    src/pq_phase7.c
- )
+    target_sources(app PRIVATE
+        src/main.c
+        src/mlkem_session.c
+        src/mlkem_selftest.c
+        src/pq_secure_channel.c
+        src/pq_phase5.c
+        src/pq_phase6.c
+        src/pq_phase7.c
+    )
 endif()
 
 # v1.0 profile (firmware/v1_smp_l4_mlkem.conf): BLE SMP Security Mode 1
@@ -38,10 +40,13 @@ target_sources_ifdef(CONFIG_PQ_PROFILE_V10_SMP_L4_MLKEM app PRIVATE
     src/pq_v1_cp3.c
     src/pq_v1_cp4.c
 )
-target_sources_ifdef(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME app PRIVATE src/pq_v1_security.c)
+target_sources_ifdef(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME app PRIVATE
+    src/pq_v1_security.c
+    src/pq_v1_cp2.c
+)
 target_sources_ifdef(CONFIG_PQ_RESUMPTION app PRIVATE
     src/pq_resume.c src/pq_resume_service.c
-    src/pq_v1_frame.c src/pq_v1_cp2.c src/pq_v1_cp3.c src/pq_v1_cp4.c
+    src/pq_v1_frame.c src/pq_v1_cp3.c src/pq_v1_cp4.c
 )
 
 target_include_directories(app PRIVATE

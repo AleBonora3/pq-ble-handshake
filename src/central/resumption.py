@@ -1,4 +1,4 @@
-"""Explicit v0.8/v1.1 runners preserving their respective baseline data planes."""
+"""Full and resumed sessions for profiles v0.8, v1.1, v1.2 and v1.3."""
 
 import asyncio
 from dataclasses import dataclass
@@ -9,11 +9,9 @@ import secrets
 from ..common import resumption as r, phase7 as hybrid, v1_smp_mlkem as v1
 from ..common.resume_full import FullHandshake, encode_full, parse_full, security_info
 from ..common.resume_store import TicketStore
-from ..common.resume_hybrid import HybridApplication
 from ..common.v1_cp3 import clear
 from ..common.v1_cp4 import CentralApplication
 from ..common.ml_kem import encapsulate
-from .phase7_auth import _confirm_sas
 from .v1_smp_mlkem import _run_v1, V1Error
 from . import measurement as measure, winrt_pairing, v12 as v12_full
 from ..common.v12 import value_budget
@@ -47,6 +45,10 @@ def tamper(raw):
 async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
                     result, sas_callback, timeout, negative=None, replay_finish=None,
                     credential=None):
+    if profile == r.V08:
+        from .phase7_auth import _confirm_sas
+        from ..common.resume_hybrid import HybridApplication
+
     queue = asyncio.Queue()
     loop, link = asyncio.get_running_loop(), client.raw_client
     session = None
