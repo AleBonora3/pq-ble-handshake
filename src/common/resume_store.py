@@ -9,10 +9,24 @@ import tempfile
 import time
 
 from . import dpapi
-from .resumption import V12, Ticket, ResumeError, Reason, domain, sized
+from .resumption import V12, V13, Ticket, ResumeError, Reason, domain, sized
 
 SCHEMA = 1
 DEFAULT_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "keys" / "resumption"
+PROTECTED_PROFILES = (V12, V13)
+
+
+def atomic_write(path, data, *, prefix):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=prefix, dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 class TicketStore:
@@ -25,7 +39,7 @@ class TicketStore:
         if not isinstance(peer, str) or not peer or len(peer) > 1024:
             raise ValueError("invalid peer identity")
         name = hashlib.sha256(bytes((profile,)) + peer.encode("utf-8")).hexdigest()
-        return self.directory / (name + (".dpapi" if profile == V12 else ".json"))
+        return self.directory / (name + (".dpapi" if profile in PROTECTED_PROFILES else ".json"))
 
     def load(self, profile, peer):
         ticket = None
@@ -34,7 +48,7 @@ class TicketStore:
             if path.stat().st_size > 8192:
                 raise ValueError("oversized ticket")
             data = path.read_bytes()
-            if profile == V12:
+            if profile in PROTECTED_PROFILES:
                 data = dpapi.transform(data, protect=False)
             raw = json.loads(data)
             if (not isinstance(raw, dict) or type(raw.get("schema")) is not int
@@ -68,22 +82,13 @@ class TicketStore:
             return
         ticket.check(ticket.profile, ticket.peer, self.clock())
         path = self.path(ticket.profile, ticket.peer)
-        self.directory.mkdir(parents=True, exist_ok=True)
         payload = {"schema": SCHEMA, "profile": ticket.profile, "peer": ticket.peer,
             "resume_id": sized(ticket.rid, 16).hex(), "k_resume": sized(ticket.root, 32).hex(),
             "created_at": ticket.created_at, "successful_resume_count": ticket.successful_resumes}
         data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
-        if ticket.profile == V12:
+        if ticket.profile in PROTECTED_PROFILES:
             data = dpapi.transform(data, protect=True)
-        fd, name = tempfile.mkstemp(prefix=".ticket-", dir=self.directory)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(name, path)
-        finally:
-            Path(name).unlink(missing_ok=True)
+        atomic_write(path, data, prefix=".ticket-")
 
     def delete(self, profile, peer):
         self.path(profile, peer).unlink(missing_ok=True)

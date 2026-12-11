@@ -11,7 +11,7 @@ class Blob(ctypes.Structure):
 
 def transform(data, *, protect):
     if sys.platform != "win32":
-        raise OSError("v1.2 ticket persistence requires Windows DPAPI")
+        raise OSError("protected persistence requires Windows DPAPI")
     crypto = ctypes.WinDLL("crypt32", use_last_error=True)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     fn = crypto.CryptProtectData if protect else crypto.CryptUnprotectData

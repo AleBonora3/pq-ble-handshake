@@ -35,7 +35,7 @@ enum bt_security_err { BT_SECURITY_ERR_SUCCESS };
 #define BT_GATT_CCC_NOTIFY 1
 extern bool test_l4, test_bond, test_subscribed;
 extern int test_notify_error, test_notify_drop_l4;
-#ifdef CONFIG_PQ_PROFILE_V12_SECURITY
+#if defined(CONFIG_PQ_PROFILE_V12_SECURITY) || defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
 #define TEST_NOTIFICATION_CAPACITY 512
 #else
 #define TEST_NOTIFICATION_CAPACITY 200
@@ -55,7 +55,7 @@ static inline void bt_foreach_bond(int id, void (*cb)(const struct bt_bond_info 
 static inline bool bt_gatt_is_subscribed(struct bt_conn *c, const struct bt_gatt_attr *a, int value) {
     (void)c; (void)a; (void)value; return test_subscribed;
 }
-#ifdef CONFIG_PQ_PROFILE_V12_SECURITY
+#if defined(CONFIG_PQ_PROFILE_V12_SECURITY) || defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
 extern uint16_t test_mtu;
 static inline uint16_t bt_gatt_get_mtu(struct bt_conn *c) { (void)c; return test_mtu; }
 #else
@@ -68,7 +68,7 @@ static inline int bt_gatt_notify(struct bt_conn *c, const struct bt_gatt_attr *a
     if (test_notify_drop_l4) test_l4 = false;
     return 0;
 }
-#ifdef CONFIG_PQ_PROFILE_V12_SECURITY
+#if defined(CONFIG_PQ_PROFILE_V12_SECURITY) || defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
 int psa_generate_random(uint8_t *out, size_t len);
 #else
 static inline int psa_generate_random(uint8_t *out, size_t len) {

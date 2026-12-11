@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #include <zephyr/bluetooth/conn.h>
+#include "pq_profile.h"
 
 enum pq_v1_security_state {
 	PQ_V1_SEC_DISCONNECTED = 0,
@@ -70,7 +71,7 @@ void pq_v1_security_on_disconnected(struct bt_conn *conn);
  * Level 2/3 and unauthenticated Secure Connections are never accepted.
  */
 bool pq_v1_security_conn_is_l4(struct bt_conn *conn);
-#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_EPHEMERAL)
 /* Called after the security lock is released whenever the L4 gate closes. */
 void v12_security_lost(struct bt_conn *conn);
 #endif

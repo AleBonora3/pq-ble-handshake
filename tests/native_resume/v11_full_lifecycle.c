@@ -248,8 +248,8 @@ int main(int argc, char **argv)
     }
     if (!concurrent) {
         ssize_t ret = control(ping, sizeof(ping));
-        if (ret != 51) fprintf(stderr, "first CP4 returned %zd; cp3=%d ciphertext=%d resume=%d\n",
-                              ret, v1_cp3_state, ciphertext_state, session.state);
+        if (ret != 51) fprintf(stderr, "first CP4 returned %lld; cp3=%d ciphertext=%d resume=%d\n",
+                              (long long)ret, v1_cp3_state, ciphertext_state, session.state);
         assert(ret == 51);
     }
     assert(ciphertext_state == CIPHERTEXT_EMPTY && rx_c2p == 1 && tx_p2c == 1);

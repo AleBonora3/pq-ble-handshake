@@ -19,13 +19,17 @@ from tests.test_v1_cp1 import FakePairingBackend
 
 @pytest.fixture(scope="module")
 def native(tmp_path_factory):
+    return load_native(tmp_path_factory, "v12")
+
+
+def load_native(tmp_path_factory, profile):
     compiler = shutil.which("gcc")
     if os.name != "nt" or compiler is None:
-        pytest.skip("Windows BCrypt and host GCC required for native v1.2 tests")
+        pytest.skip("Windows BCrypt and host GCC required for native ephemeral-profile tests")
     root = Path(__file__).resolve().parents[1]
     firmware = root / "firmware/src"
     mlkem = root / "firmware/third_party/mlkem-native/mlkem"
-    build = tmp_path_factory.mktemp("v12_native")
+    build = tmp_path_factory.mktemp(f"{profile}_native")
     for header in ("zephyr/kernel.h", "zephyr/bluetooth/bluetooth.h", "zephyr/bluetooth/conn.h",
                    "zephyr/bluetooth/gatt.h", "zephyr/logging/log.h"):
         path = build / header
@@ -33,16 +37,25 @@ def native(tmp_path_factory):
         path.write_text('#include "service_stub.h"\n')
     (build / "psa").mkdir()
     (build / "psa/crypto.h").write_text('#include "hybrid_psa.h"\n')
-    cmd = [compiler, "-std=c11", "-O1", "-shared", "-DCONFIG_PQ_PROFILE_V12_SECURITY=1",
+    if profile == "v13":
+        (build / "zephyr/drivers").mkdir()
+        for header in ("zephyr/device.h", "zephyr/drivers/uart.h"):
+            (build / header).write_text('#include "provision_uart.h"\n')
+    profile_flag = ("CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH" if profile == "v13"
+                    else "CONFIG_PQ_PROFILE_V12_SECURITY")
+    cmd = [compiler, "-std=c11", "-O1", "-shared", f"-D{profile_flag}=1",
            "-DCONFIG_PQ_V1_CP3_TIMEOUT_MS=30000", "-DCP2_NATIVE_HASH_CAPACITY=4096",
            "-DMLK_CONFIG_PARAMETER_SET=768", "-DMLK_CONFIG_NO_RANDOMIZED_API",
            "-DMLK_CONFIG_NAMESPACE_PREFIX=pqble_mlkem", "-DMLK_CONFIG_INTERNAL_API_QUALIFIER=static"]
-    for include in (build, root/"tests/native_v1", root/"tests/native_resume", firmware, mlkem):
+    for include in (build, root/"tests/native_v1", root/"tests/native_resume",
+                    root/"tests/native_v12", firmware, mlkem):
         cmd += ["-I", str(include)]
     cmd += [str(root/"tests/native_v12/peripheral.c"), str(mlkem/"mlkem_native.c")]
     cmd += [str(firmware / name) for name in ("pq_v12.c", "pq_v1_cp3.c", "pq_v1_frame.c",
                                               "pq_resume_service.c", "pq_resume.c", "pq_v1_cp4.c")]
-    dll = build / "v12.dll"
+    if profile == "v13":
+        cmd.append(str(firmware / "pq_v13.c"))
+    dll = build / f"{profile}.dll"
     subprocess.run(cmd + ["-lbcrypt", "-o", str(dll)], check=True, timeout=120)
     lib = ctypes.CDLL(str(dll))
     lib.test_control.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
@@ -53,6 +66,7 @@ def native(tmp_path_factory):
 
 class Link:
     address = "synthetic-peer"
+    profile = V12
 
     def __init__(self, native, mtu):
         self.native = native
@@ -82,7 +96,7 @@ class Link:
 
     async def send_control(self, wire):
         assert len(wire) <= v12.value_budget(self.mtu_size)
-        if self.fail_finished and wire[:6] == b"PQV1" + bytes((V12, v1.V1_FINISHED_C)):
+        if self.fail_finished and wire[:6] == b"PQV1" + bytes((self.profile, v1.V1_FINISHED_C)):
             wire = wire[:-1] + bytes((wire[-1] ^ 1,))
         assert self.native.test_control(wire, len(wire)) == len(wire)
         self.native.test_step()

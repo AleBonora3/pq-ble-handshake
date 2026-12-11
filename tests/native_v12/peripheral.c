@@ -44,6 +44,72 @@ static struct bt_conn peer;
 static unsigned random_calls;
 static int rng_action;
 
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+#include "pq_v13_provision.c"
+
+const struct device test_uart;
+static const uint8_t *serial_input;
+static uint8_t *serial_output;
+static size_t serial_length, serial_read, serial_pause_at, serial_written, serial_capacity;
+static int64_t serial_resume_at;
+
+void uart_poll_out(const struct device *dev, unsigned char byte)
+{
+    assert(dev == &test_uart && serial_written < serial_capacity);
+    serial_output[serial_written++] = byte;
+}
+
+int uart_poll_in(const struct device *dev, unsigned char *byte)
+{
+    assert(dev == &test_uart);
+    if (serial_read == serial_length ||
+        (serial_read == serial_pause_at && test_now < serial_resume_at)) {
+        return -1;
+    }
+    *byte = serial_input[serial_read++];
+    return 0;
+}
+
+void k_msleep(int32_t duration) { test_now += duration; }
+
+int test_provision(const uint8_t *input, size_t length, size_t pause_at,
+                   uint32_t idle_ms, uint8_t *output, size_t capacity)
+{
+    serial_input = input;
+    serial_length = length;
+    serial_read = 0;
+    serial_pause_at = pause_at;
+    serial_resume_at = test_now + idle_ms;
+    serial_output = output;
+    serial_capacity = capacity;
+    serial_written = 0;
+    const int ret = pq_v13_provision();
+    serial_input = NULL;
+    serial_output = NULL;
+    return ret ? ret : (int)serial_written;
+}
+
+int test_credential(const uint8_t *record) { return pq_v13_credential_init(&active, record); }
+void test_advance(uint32_t elapsed_ms) { test_now += elapsed_ms; }
+int test_v13_schedule(const uint8_t *ready, const uint8_t *secret, const uint8_t *root,
+                      uint8_t *out)
+{
+    struct pq_v1_cp3_handshake keys;
+    uint8_t ss[32];
+    memcpy(ss, secret, sizeof(ss));
+    int ret = pq_v13_full_derive(&active, ss, ready, &keys);
+    if (!ret) {
+        memcpy(out, active.binding, 32);
+        memcpy(out + 32, keys.prk, 32);
+        memcpy(out + 64, keys.finished_c, 32);
+        memcpy(out + 96, keys.finished_p, 32);
+        ret = pq_v13_resume_key(&active, root, out + 128);
+    }
+    pq_v1_cp3_clear(&keys, sizeof(keys));
+    return ret;
+}
+#endif
+
 bool pq_v1_security_conn_is_l4(struct bt_conn *conn) { return conn == &peer && test_l4; }
 int pq_v1_security_query(struct bt_conn *conn, struct pq_v1_security_info *info)
 {
@@ -82,6 +148,9 @@ void test_boot(void)
 {
     if (owner) test_disconnect();
     pq_resume_service_bond_changed();
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+    pq_v1_cp3_clear(&active, sizeof(active));
+#endif
     test_now = 100000;
     random_calls = rng_action = test_notify_error = cp2_psa_failure = 0;
 }

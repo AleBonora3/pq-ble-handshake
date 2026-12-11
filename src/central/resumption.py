@@ -20,6 +20,8 @@ from ..common.v12 import value_budget
 
 logger = logging.getLogger("pq-ble.central.resumption")
 NEGATIVE_MODES = ("init-mac", "accept-mac", "replay-init", "replay-finish", "expired", "max-uses", "pre-l4")
+EPHEMERAL_PROFILES = (r.V12, r.V13)
+SMP_PROFILES = (r.V11, *EPHEMERAL_PROFILES)
 
 
 class NegativePassed(RuntimeError):
@@ -43,7 +45,8 @@ def tamper(raw):
 
 
 async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
-                    result, sas_callback, timeout, negative=None, replay_finish=None):
+                    result, sas_callback, timeout, negative=None, replay_finish=None,
+                    credential=None):
     queue = asyncio.Queue()
     loop, link = asyncio.get_running_loop(), client.raw_client
     session = None
@@ -79,9 +82,9 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
         await client.start_notify(on_notify)
         require_link()
         sec = None
-        if profile == r.V12:
+        if profile in EPHEMERAL_PROFILES:
             value_budget(client.mtu_size)
-        if profile in (r.V11, r.V12):
+        if profile in SMP_PROFILES:
             sec = await attest()  # Mandatory BEFORE loading/sending any resume secret proof.
         if not allow_resume:
             store.delete(profile, peer)  # A cold SMP ceremony cannot use the old app ticket.
@@ -100,7 +103,7 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
                 store.delete(profile, peer)
                 ticket = None
         if ticket is not None and not force_full:
-            session = r.CentralResume(ticket, now=store.clock())
+            session = r.CentralResume(ticket, now=store.clock(), credential=credential)
             own(session)
             init = session.begin()
             if negative == "init-mac":
@@ -154,12 +157,12 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
                 raise V1Error("negative resume mode requires a valid ticket on both peers")
             if result.fallback_reason is None and not force_full:
                 result.fallback_reason = store.last_reason.name if ticket is None else None
-            session = FullHandshake(profile)
+            session = FullHandshake(profile, credential=credential)
             own(session)
             secret, ecdh = bytearray(), bytearray()
             private = None
             try:
-                if profile == r.V12:
+                if profile in EPHEMERAL_PROFILES:
                     await v12_full.begin(client, receive, session, sec)
                 else:
                     with measure.phase("public_key_transfer"):
@@ -201,7 +204,7 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
                         confirmed = await _confirm_sas(session.sas(), sas_callback)
                     measure.mark("auth_decision_returned")
                 else:
-                    if ready.subtype != v1.V1_READY_CP3 or not hmac.compare_digest(ready.payload, session.th):
+                    if ready.subtype != v1.V1_READY_CP3 or not hmac.compare_digest(ready.payload, session.ready_hash):
                         raise V1Error("READY transcript mismatch")
                     confirmed = True
                 await client.send_control(session.finish_c(authenticated=confirmed))
@@ -212,7 +215,8 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
                     ticket.clear()
                 ticket = session.ticket
                 store.save(ticket)
-                app = HybridApplication(session) if profile == r.V08 else CentralApplication(session)
+                app = (HybridApplication(session) if profile == r.V08 else
+                       CentralApplication(session, iv_c2p=session.iv_c2p, iv_p2c=session.iv_p2c))
             finally:
                 clear(secret)
                 clear(ecdh)
@@ -251,12 +255,17 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
 
 async def run_session(client, profile, *, store=None, force_full=False, sas_callback=None,
                       confirm_numeric_comparison=None, pairing_backend=winrt_pairing,
-                      pairing_timeout=90, timeout=30, negative=None, replay_finish=None):
+                      pairing_timeout=90, timeout=30, negative=None, replay_finish=None,
+                      credential=None):
     store = TicketStore() if store is None else store
     peer = client.address.upper()
     result = Result(profile)
-    if profile == r.V12 and (negative is not None or replay_finish is not None):
-        raise ValueError("v1.2 supports the ordinary full and resume paths")
+    if profile == r.V13:
+        if credential is None or not credential.valid:
+            raise V1Error("v1.3 credential unavailable")
+        peer += "|" + credential.binding.hex()
+    if profile in EPHEMERAL_PROFILES and (negative is not None or replay_finish is not None):
+        raise ValueError("profile supports the ordinary full and resume paths")
     if negative is not None and negative not in NEGATIVE_MODES:
         raise ValueError("unknown resume negative mode")
     if negative == "pre-l4":
@@ -279,8 +288,8 @@ async def run_session(client, profile, *, store=None, force_full=False, sas_call
             result.scenario = kwargs["result"].scenario
             exchange = _exchange(client, profile, store, peer, allow_resume=result.scenario == "bonded",
                 force_full=force, result=result, sas_callback=None, timeout=timeout,
-                negative=mode, replay_finish=replay_finish)
-            if profile == r.V12:
+                negative=mode, replay_finish=replay_finish, credential=credential)
+            if profile in EPHEMERAL_PROFILES:
                 await asyncio.wait_for(exchange, timeout)
             else:
                 await exchange
@@ -290,7 +299,7 @@ async def run_session(client, profile, *, store=None, force_full=False, sas_call
             await _run_v1(client, confirm_numeric_comparison=confirm_numeric_comparison,
                 pairing_backend=pairing_backend, pairing_timeout=pairing_timeout,
                 notification_timeout=timeout, post_l4_exchange=after_l4, checkpoint="RESUME",
-                probe_cold_gate=profile != r.V12, retain_notify=profile == r.V12)
+                probe_cold_gate=profile not in EPHEMERAL_PROFILES, retain_notify=profile in EPHEMERAL_PROFILES)
         except V1Error as exc:
             if isinstance(exc.__cause__, (r.ResumeError, asyncio.TimeoutError, NegativePassed)):
                 raise exc.__cause__
@@ -310,7 +319,7 @@ async def run_session(client, profile, *, store=None, force_full=False, sas_call
     try:
         return await attempt(force_full, negative)
     except (r.ResumeError, asyncio.TimeoutError) as exc:
-        if force_full or negative is not None:
+        if force_full or negative is not None or profile == r.V13:
             raise
         result.fallback_reason = getattr(getattr(exc, "reason", None), "name", "TIMEOUT")
         logger.warning("Resume failed (%s); reconnecting original peer for full handshake", result.fallback_reason)

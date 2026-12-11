@@ -430,7 +430,7 @@ static void auth_passkey_confirm(struct bt_conn *conn, unsigned int passkey)
 	 * the Windows console and press BUTTON 0 (accept) or BUTTON 1 (reject).
 	 */
 	LOG_INF("========================================");
-#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_EPHEMERAL)
 	/* Operator display on UART. The v1.2 overlay keeps printk out of the logger. */
 	printk("NUMERIC COMPARISON VALUE: %06u\n", passkey);
 #else
@@ -567,7 +567,7 @@ static void security_changed(struct bt_conn *conn, bt_security_t level,
 			bt_conn_unref(pending);
 		}
 		LOG_WRN("PQ GATT gate: CLOSED (security failure)");
-#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_EPHEMERAL)
 		v12_security_lost(conn);
 #endif
 		return;
@@ -610,7 +610,7 @@ static void security_changed(struct bt_conn *conn, bt_security_t level,
 		LOG_INF("PQ GATT gate: OPEN (authenticated Security Mode 1 Level 4)");
 	} else {
 		LOG_WRN("PQ GATT gate: CLOSED (Level 4 not established; fail closed)");
-#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_EPHEMERAL)
 		v12_security_lost(conn);
 #endif
 	}

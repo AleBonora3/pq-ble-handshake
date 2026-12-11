@@ -58,6 +58,9 @@ static void timeout_handler(struct k_work *work)
 
 static bool live(struct bt_conn *conn)
 {
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+	if (!pq_v13_active_credential()->valid) { return false; }
+#endif
 	return owner && conn == owner && pq_v1_security_conn_is_l4(conn) &&
 		(!deadline || k_uptime_get() < deadline);
 }
@@ -135,8 +138,11 @@ static int full_frame(const uint8_t *wire, size_t len)
 	uint8_t reply[512];
 	switch (wire[5]) {
 	case V12_FULL:
-		if (stage != SELECT_PATH || len != V12_HELLO_SIZE || wire[8] != 1 ||
+		if (stage != SELECT_PATH || len != PQ_FULL_HELLO_SIZE || wire[8] != 1 ||
 		    sec_info(exchange.sec)) { return -EINVAL; }
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+		if (!pq_full_hello_valid(wire, V12_FULL)) { return -EINVAL; }
+#endif
 		memcpy(exchange.full, wire, len);
 		memcpy(sid, wire + 9, sizeof(sid));
 		arm_deadline();
@@ -194,7 +200,7 @@ static ssize_t control(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	}
 	budget = MIN(512U, bt_gatt_get_mtu(conn) - 3U);
 	if (flags || offset || len < 8 || len > budget || budget < V12_MIN_BUDGET ||
-	    wire[4] != 0x12 || !bt_gatt_is_subscribed(conn, DATA_ATTR, BT_GATT_CCC_NOTIFY)) {
+	    wire[4] != PQ_APP_VERSION || !bt_gatt_is_subscribed(conn, DATA_ATTR, BT_GATT_CCC_NOTIFY)) {
 		goto end;
 	}
 	if (!memcmp(wire, "PQRS", 4)) {
@@ -206,7 +212,13 @@ static ssize_t control(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			stage = init ? RESUMING : SECURE;
 			if (init) { arm_deadline(); }
 			else { deadline = 0; k_work_cancel_delayable(&timer); }
-		} else if (!ret) { retire(SELECT_PATH); }
+		} else if (!ret) {
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+			retire(init ? SELECT_PATH : FAILED);
+#else
+			retire(SELECT_PATH);
+#endif
+		}
 	} else if (v12_header(wire, len, wire[5])) {
 		if (wire[5] == PQ_V1_APP_C2P && stage == SECURE) {
 			ret = pq_resume_service_control(conn, DATA_ATTR, wire, len);
@@ -226,7 +238,7 @@ static void run_job(void)
 	struct pq_v1_cp3_handshake keys = {0};
 	struct pq_v1_cp3_application app = {0};
 	uint8_t reply[PQ_V1_FINISHED_FRAME_SIZE], proof[PQ_V1_FINISHED_FRAME_SIZE];
-	size_t reply_len = sizeof(reply);
+	const size_t reply_len = sizeof(reply);
 	int ret;
 
 	k_mutex_lock(&lock, K_FOREVER);
@@ -250,11 +262,7 @@ static void run_job(void)
 	if (operation == KEYGEN) {
 		ret = v12_keygen(&scratch, att_budget);
 	} else if (operation == DECAP) {
-		ret = v12_decap(&scratch, &keys);
-		if (!ret) {
-			ret = pq_v1_encode_frame(PQ_V1_READY_CP3, keys.th0, 32,
-				reply, sizeof(reply), &reply_len);
-		}
+		ret = v12_decap(&scratch, &keys, reply);
 	} else {
 		ret = pq_v1_cp3_finish(&keys, proof, sizeof(proof), reply, &app);
 	}
@@ -274,13 +282,23 @@ static void run_job(void)
 			ret = publish(reply, reply_len);
 			if (!ret && live(owner)) {
 				ret = pq_resume_service_full(app.resume_root, app.full_th,
-					app.c2p, app.p2c, sid);
+					app.c2p, app.p2c, sid
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+					, app.iv_c2p, app.iv_p2c
+#endif
+				);
 			} else { ret = -EACCES; }
 			if (!ret) {
 				stage = SECURE;
 				deadline = 0;
 				k_work_cancel_delayable(&timer);
-				LOG_INF("v1.2 full APP_SECURE");
+				LOG_INF("Profile 0x%02x full APP_SECURE", PQ_APP_VERSION);
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH) && defined(CONFIG_THREAD_STACK_INFO)
+				size_t unused;
+				if (!k_thread_stack_space_get(k_current_get(), &unused)) {
+					LOG_INF("ML-KEM worker stack unused: %zu B", unused);
+				}
+#endif
 			}
 		}
 		if (ret) { retire(FAILED); }
@@ -351,17 +369,29 @@ static const struct bt_data ad[] = {
 
 int main(void)
 {
-	if (psa_crypto_init() != PSA_SUCCESS || bt_enable(NULL) ||
-	    pq_v1_security_init() || pq_v1_security_settings_load()) {
-		LOG_ERR("v1.2 startup failed");
+	if (psa_crypto_init() != PSA_SUCCESS) {
+		LOG_ERR("PSA crypto initialization failed");
 		return -EIO;
 	}
-	LOG_INF("v1.2 ready for bonded L4 or manual Numeric Comparison");
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+	LOG_INF("v1.3 waiting for wired provisioning (60 s)");
+	int provision_status = pq_v13_provision();
+	if (provision_status) {
+		LOG_ERR("v1.3 provisioning failed (%d), reset to retry", provision_status);
+		return -EACCES;
+	}
+#endif
+	if (bt_enable(NULL) ||
+	    pq_v1_security_init() || pq_v1_security_settings_load()) {
+		LOG_ERR("Profile 0x%02x startup failed", PQ_APP_VERSION);
+		return -EIO;
+	}
+	LOG_INF("Profile 0x%02x ready for bonded L4 or manual Numeric Comparison", PQ_APP_VERSION);
 	for (;;) {
 		k_sem_take(&advertise, K_FOREVER);
 		int ret = bt_le_adv_start(BT_LE_ADV_CONN_FAST_2, ad, ARRAY_SIZE(ad), NULL, 0);
 		if (ret && ret != -EALREADY) {
-			LOG_ERR("v1.2 advertising failed (%d)", ret);
+			LOG_ERR("Advertising failed (%d)", ret);
 			k_sleep(K_SECONDS(1));
 			k_sem_give(&advertise);
 		}

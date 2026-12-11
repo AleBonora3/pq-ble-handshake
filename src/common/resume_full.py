@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 
 from . import phase7 as hybrid, v1_smp_mlkem as v1
-from .resumption import V08, V11, V12, Ticket, domain, sized, lp
+from .resumption import V08, V11, V12, V13, Ticket, domain, sized, lp
 from .v1_cp3 import clear, expand, verify_data
 
 
@@ -28,7 +28,7 @@ def parse_full(profile, raw):
 
 
 def security_info(raw, profile=V11):
-    if profile not in (V11, V12):
+    if profile not in (V11, V12, V13):
         raise ValueError("SMP profile required")
     frame = parse_full(profile, raw)
     if frame.subtype != v1.V1_SEC_INFO:
@@ -41,14 +41,19 @@ def security_info(raw, profile=V11):
 
 class FullHandshake:
     """Application outputs and the ticket exist only after verifying FINISHED_P."""
-    def __init__(self, profile):
+    def __init__(self, profile, *, credential=None):
         self.profile = profile
         domain(profile)
         self.state = "NEW"
         self.session_id = b""
         self.prk = self.th = self.confirm_c = self.confirm_p = bytearray()
         self.application = self.sas_key = self.app_c2p = self.app_p2c = bytearray()
+        self.iv_c2p = self.iv_p2c = None
         self.ticket = None
+        if profile == V13 and credential is None:
+            raise ValueError("v1.3 credential unavailable")
+        self.credential = credential
+        self.ready_hash = b""
 
     def begin(self, ss, pk, ct, sid, *, ecdh=None, central_public=None, peripheral_public=None, sec=None, full=None, offer=None):
         try:
@@ -64,9 +69,11 @@ class FullHandshake:
                 baseline = hybrid.build_phase7_transcript(sid, pk, ct, central_public, peripheral_public)
                 canonical = lp(d) + baseline[2+len(hybrid.PHASE7_DOMAIN):]
                 ikm = bytearray(hybrid.build_hybrid_ikm(ss, ecdh))
-            elif self.profile == V12:
+            elif self.profile in (V12, V13):
                 from . import v12
-                canonical = v12.canonical(sec, full, offer, pk, ct)
+                binding = self.credential.binding if self.profile == V13 else b""
+                canonical = v12.canonical(sec, full, offer, pk, ct,
+                                          profile=self.profile, binding=binding)
                 if sid != full[9:25]:
                     raise ValueError("mismatched full session ID")
                 ikm = bytearray(ss)
@@ -74,9 +81,15 @@ class FullHandshake:
                 security_info(sec)
                 canonical = d+b"/CP3-TRANSCRIPT"+sec+pk+ct+encode_full(self.profile, v1.V1_START_CP3, sid)
                 ikm = bytearray(ss)
-            self.th = bytearray(hashlib.sha256(canonical).digest())
+            self.ready_hash = hashlib.sha256(canonical).digest()
+            self.th = bytearray(self.ready_hash)
             try:
-                self.prk = bytearray(hmac.digest(self.th, ikm, "sha256"))
+                if self.profile == V13:
+                    ready = encode_full(self.profile, v1.V1_READY_CP3, self.ready_hash)
+                    self.th[:] = hashlib.sha256(self.ready_hash + ready).digest()
+                    self.prk = self.credential.full_prk(self.th, ikm)
+                else:
+                    self.prk = bytearray(hmac.digest(self.th, ikm, "sha256"))
             finally:
                 clear(ikm)
             if self.profile == V08:
@@ -145,6 +158,11 @@ class FullHandshake:
                 self.th = th2
                 self.app_c2p = expand(self.prk, d+b"/APP-C2P", self.th)
                 self.app_p2c = expand(self.prk, d+b"/APP-P2C", self.th)
+                if self.profile == V13:
+                    self.iv_c2p = expand(self.prk, d+b"/FULL-IV-C2P", self.th)
+                    self.iv_p2c = expand(self.prk, d+b"/FULL-IV-P2C", self.th)
+                    del self.iv_c2p[12:]
+                    del self.iv_p2c[12:]
             self.ticket = Ticket.issue(self.profile, peer, self.prk, self.th, authenticated=True, now=now)
             self.clear_handshake()
             self.state = "APP_SECURE"
@@ -157,10 +175,16 @@ class FullHandshake:
     def clear_handshake(self):
         for value in (self.prk, self.th, self.confirm_c, self.confirm_p, self.application, self.sas_key):
             clear(value)
+        self.ready_hash = b""
+        self.credential = None
 
     def clear(self):
         self.clear_handshake()
         clear(self.app_c2p)
         clear(self.app_p2c)
+        if self.iv_c2p is not None:
+            clear(self.iv_c2p)
+        if self.iv_p2c is not None:
+            clear(self.iv_p2c)
         self.session_id = b""
         self.state = "CLOSED"

@@ -7,6 +7,7 @@
 
 #define PQ_RESUME_V08 0x08U
 #define PQ_RESUME_V12 0x12U
+#define PQ_RESUME_V13 0x13U
 #define PQ_RESUME_V11 0x11U
 #define PQ_RESUME_TTL_MS INT64_C(86400000)
 #define PQ_RESUME_MAX_USES 100U
@@ -72,6 +73,10 @@ enum pq_resume_reason pq_resume_eligible(struct pq_resume_ticket *ticket, uint8_
 enum pq_resume_reason pq_resume_accept(struct pq_resume_ticket *ticket, struct pq_resume_session *session,
 	uint8_t profile, const uint8_t peer[7], bool l4, bool bonded, int64_t now,
 	const uint8_t *init, size_t len, const uint8_t np[32], uint8_t accept[72]);
+enum pq_resume_reason pq_resume_accept_with_key(struct pq_resume_ticket *ticket,
+	struct pq_resume_session *session, uint8_t profile, const uint8_t peer[7],
+	bool l4, bool bonded, int64_t now, const uint8_t *init, size_t len,
+	const uint8_t np[32], uint8_t accept[72], const uint8_t key[32]);
 enum pq_resume_reason pq_resume_finish(struct pq_resume_ticket *ticket, struct pq_resume_session *session,
 	uint8_t profile, const uint8_t peer[7], bool l4, bool bonded, int64_t now,
 	const uint8_t *finish, size_t len, uint8_t response[40]);
