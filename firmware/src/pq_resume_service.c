@@ -13,7 +13,7 @@
 #include "pq_resume.h"
 #include "pq_v1_cp3.h"
 #include "pq_v1_cp4.h"
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 #include "pq_v1_security.h"
 #endif
 
@@ -26,7 +26,7 @@ static uint64_t rx_c2p, tx_p2c;
 #if defined(CONFIG_PQ_PROFILE_V08_RESUME_HYBRID)
 static bool hybrid_pending;
 #endif
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 static bool bond_at_connect;
 struct lookup { const bt_addr_le_t *peer; bool found; };
 static void find_bond(const struct bt_bond_info *bond, void *data)
@@ -47,7 +47,7 @@ static bool has_bond(struct bt_conn *conn)
 #endif
 static bool protected_link(void)
 {
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	return owner != NULL && pq_v1_security_conn_is_l4(owner);
 #else
 	return owner != NULL;
@@ -55,7 +55,7 @@ static bool protected_link(void)
 }
 static bool resume_bond(void)
 {
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	return owner != NULL && bond_at_connect && has_bond(owner);
 #else
 	return true;
@@ -64,7 +64,7 @@ static bool resume_bond(void)
 static void peer_identity(uint8_t peer[7])
 {
 	memset(peer, 0, 7U);
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	if (owner != NULL) {
 		const bt_addr_le_t *addr = bt_conn_get_dst(owner);
 		peer[0] = addr->type; memcpy(peer+1U, addr->a.val, 6U);
@@ -104,7 +104,7 @@ void pq_resume_service_connected(struct bt_conn *conn)
 	clear_session();
 	if (owner != NULL) { bt_conn_unref(owner); }
 	owner = bt_conn_ref(conn);
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	bond_at_connect = has_bond(conn);
 #endif
 	(void)pq_resume_eligible(&ticket, PQ_APP_VERSION, ticket.peer, k_uptime_get());
@@ -126,7 +126,7 @@ void pq_resume_service_bond_changed(void)
 {
 	k_mutex_lock(&resume_lock, K_FOREVER);
 	pq_resume_invalidate(&ticket); clear_session();
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	bond_at_connect = false;
 #endif
 	schedule_expiry(); k_mutex_unlock(&resume_lock);
@@ -145,7 +145,7 @@ int pq_resume_service_full(const uint8_t root[32], const uint8_t th[32],
 	k_mutex_lock(&resume_lock, K_FOREVER);
 	clear_session(); peer_identity(peer);
 	if (!protected_link()) { goto out; }
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	/* Cold pairing may have reached L4 before identity distribution/bond
 	 * completion. Never issue a ticket against that intermediate address. */
 	if (!has_bond(owner)) { goto out; }
@@ -156,7 +156,7 @@ int pq_resume_service_full(const uint8_t root[32], const uint8_t th[32],
 #endif
 	ret = pq_resume_issue(&ticket, PQ_APP_VERSION, root, th, peer, k_uptime_get(), true);
 	if (ret == 0) {
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 		memcpy(session.keys.c2p, c2p, 32U); memcpy(session.keys.p2c, p2c, 32U);
 #endif
 		memcpy(session.sid, sid, 16U); session.state = PQ_RESUME_SECURE;
@@ -194,7 +194,7 @@ int pq_resume_service_control(struct bt_conn *conn, const struct bt_gatt_attr *a
 {
 	uint8_t peer[7], nonce[32] = {0}, response[72] = {0}, plain[16] = {0};
 	size_t response_len = 0U;
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	size_t plain_len = 0U;
 #endif
 	enum pq_resume_reason reason = PQ_RESUME_MALFORMED;

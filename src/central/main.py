@@ -122,6 +122,8 @@ def parse_args(argv=None):
     execution_mode = parser.add_mutually_exclusive_group()
     execution_mode.add_argument("--v08-resume-hybrid", action="store_true",
         help="v0.8: authenticated hybrid full handshake or fresh-key application resume")
+    execution_mode.add_argument("--v12-security", action="store_true",
+        help="v1.2: bonded L4, ephemeral ML-KEM or authenticated application resume")
     execution_mode.add_argument("--v11-smp-l4-mlkem-resume", action="store_true",
         help="v1.1: restore authenticated SMP L4, then app resume or full ML-KEM")
     parser.add_argument("--resume-full", action="store_true",
@@ -296,9 +298,11 @@ def parse_args(argv=None):
         help="Logging level (default: INFO)",
     )
     args = parser.parse_args(argv)
-    new_profile = args.v08_resume_hybrid or args.v11_smp_l4_mlkem_resume
+    new_profile = args.v08_resume_hybrid or args.v11_smp_l4_mlkem_resume or args.v12_security
+    if args.v12_security and args.resume_negative_test_only:
+        parser.error("--v12-security supports full handshakes and authenticated resumption")
     if (args.resume_full or args.resume_negative_test_only) and not new_profile:
-        parser.error("--resume-full / --resume-negative-test-only require v0.8 or v1.1")
+        parser.error("select a resumption profile for the requested option")
     if new_profile and (args.no_sas_confirm or args.phase3_negative or args.phase5_negative
             or args.phase6_negative or args.phase7_negative_test_only or args.v1_negative
             or args.v1_unpair_first or args.v1_cp2 or args.v1_cp3 or args.v1_cp4):
@@ -899,16 +903,16 @@ async def _confirm_numeric_comparison(pin: str) -> bool:
 
 async def _run_resumption_cli(args) -> int:
     from .resumption import run_session, NegativePassed
-    from ..common.resumption import V08, V11
+    from ..common.resumption import V08, V11, V12
     client = BLECentralClient(device_name=args.device)
-    profile = V08 if args.v08_resume_hybrid else V11
+    profile = V12 if args.v12_security else (V08 if args.v08_resume_hybrid else V11)
     try:
         if not await client.scan_and_connect(timeout=15):
             return 1
         result = await run_session(client, profile, force_full=args.resume_full,
             confirm_numeric_comparison=_confirm_numeric_comparison,
             pairing_timeout=args.v1_pairing_timeout, negative=args.resume_negative_test_only)
-        print(f"v{'0.8' if profile == V08 else '1.1'} {result.scenario} {result.path}: "
+        print(f"v{profile >> 4}.{profile & 15} {result.scenario} {result.path}: "
               f"APP_SECURE, {result.rounds} authenticated round trips; ticket saved={result.ticket_saved}")
         if result.fallback_reason:
             print(f"Full-handshake fallback: {result.fallback_reason}")
@@ -1272,7 +1276,7 @@ async def main():
         args.mtu or "auto",
     )
 
-    if getattr(args, "v08_resume_hybrid", False) or getattr(args, "v11_smp_l4_mlkem_resume", False):
+    if getattr(args, "v08_resume_hybrid", False) or getattr(args, "v11_smp_l4_mlkem_resume", False) or getattr(args, "v12_security", False):
         return await _run_resumption_cli(args)
 
     if getattr(args, "v1_smp_l4_mlkem", False):

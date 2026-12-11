@@ -56,6 +56,7 @@ See the [design](docs/research/session-resumption-design.md),
 | Post-v1.0 Comparative Evaluation | **COMPLETE** |
 | v0.8 hybrid + session resumption | **COMPLETE / software validated / core hardware validated** |
 | v1.1 SMP L4 + ML-KEM + session resumption | **COMPLETE / software validated / core hardware validated** |
+| v1.2 SMP L4 + ephemeral ML-KEM + session resumption | [Software and core hardware validated](docs/research/v1.2-protocol-specification.md#build-e-verifica) |
 
 ### v1.0 checkpoints
 

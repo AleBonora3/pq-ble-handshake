@@ -13,7 +13,7 @@ import time
 
 from .v1_cp3 import clear, expand
 
-V08, V11 = 0x08, 0x11
+V08, V11, V12 = 0x08, 0x11, 0x12
 TTL = 24 * 60 * 60
 MAX_RESUMES = 100
 REPLAY_CAPACITY = 128
@@ -42,6 +42,8 @@ class ResumeError(ValueError):
 
 
 def domain(profile):
+    if profile == V12:
+        return b"PQ-BLE-HANDSHAKE-v1.2"
     if profile not in (V08, V11):
         raise ResumeError(Reason.PROFILE_MISMATCH)
     return b"PQ-BLE-HANDSHAKE-" + (b"v0.8" if profile == V08 else b"v1.1")
@@ -263,7 +265,7 @@ class PeripheralResume:
             if self.state != "IDLE":
                 raise ResumeError(Reason.REPLAY)
             _, payload = parse(raw, self.profile, INIT)
-            if self.profile == V11 and not (l4 and bonded):
+            if self.profile in (V11, V12) and not (l4 and bonded):
                 raise ResumeError(Reason.L4_REQUIRED)
             if self.ticket is None:
                 raise ResumeError(Reason.NO_TICKET)
@@ -290,7 +292,7 @@ class PeripheralResume:
 
     def finish(self, raw, *, l4=False, bonded=False):
         try:
-            if self.profile == V11 and not (l4 and bonded):
+            if self.profile in (V11, V12) and not (l4 and bonded):
                 raise ResumeError(Reason.L4_REQUIRED)
             if self.state != "WAIT_FINISH_C" or self.clock() >= self.deadline:
                 raise ResumeError(Reason.MALFORMED)

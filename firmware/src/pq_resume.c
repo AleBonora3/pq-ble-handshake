@@ -6,6 +6,7 @@
 static const char *domain(uint8_t profile)
 {
 	return profile == PQ_RESUME_V08 ? "PQ-BLE-HANDSHAKE-v0.8" :
+		profile == PQ_RESUME_V12 ? "PQ-BLE-HANDSHAKE-v1.2" :
 		profile == PQ_RESUME_V11 ? "PQ-BLE-HANDSHAKE-v1.1" : NULL;
 }
 static int label(uint8_t profile, const char *suffix, char output[64])
@@ -160,7 +161,7 @@ enum pq_resume_reason pq_resume_accept(struct pq_resume_ticket *t, struct pq_res
 	enum pq_resume_reason reason = PQ_RESUME_MALFORMED;
 	if (s == NULL || accept == NULL) { return reason; }
 	if (s->state != PQ_RESUME_IDLE) { reason = PQ_RESUME_REPLAY; goto fail; }
-	if (profile == PQ_RESUME_V11 && (!l4 || !bonded)) { reason = PQ_RESUME_L4_REQUIRED; goto fail; }
+	if ((profile == PQ_RESUME_V11 || profile == PQ_RESUME_V12) && (!l4 || !bonded)) { reason = PQ_RESUME_L4_REQUIRED; goto fail; }
 	if (init != NULL && len >= 5U && init[4] != profile) { reason = PQ_RESUME_PROFILE_MISMATCH; goto fail; }
 	if (pq_resume_parse(profile, init, len, &type, &p) != 0 || type != PQ_RESUME_INIT || np == NULL) { goto fail; }
 	reason = pq_resume_eligible(t, profile, peer, now); if (reason != PQ_RESUME_OK) { goto fail; }
@@ -195,7 +196,7 @@ enum pq_resume_reason pq_resume_finish(struct pq_resume_ticket *t, struct pq_res
 	char name[64]; uint8_t type, mac[32] = {0}; const uint8_t *p; size_t wire_len;
 	enum pq_resume_reason reason = PQ_RESUME_MALFORMED;
 	if (s == NULL || response == NULL) { return reason; }
-	if (profile == PQ_RESUME_V11 && (!l4 || !bonded)) { reason = PQ_RESUME_L4_REQUIRED; goto fail; }
+	if ((profile == PQ_RESUME_V11 || profile == PQ_RESUME_V12) && (!l4 || !bonded)) { reason = PQ_RESUME_L4_REQUIRED; goto fail; }
 	if (s->state != PQ_RESUME_WAIT_C || now >= s->deadline_ms ||
 	    pq_resume_parse(profile, finish, len, &type, &p) != 0 || type != PQ_RESUME_FINISH_C) { goto fail; }
 	reason = pq_resume_eligible(t, profile, peer, now); if (reason != PQ_RESUME_OK) { goto fail; }
@@ -215,7 +216,7 @@ enum pq_resume_reason pq_resume_commit(struct pq_resume_ticket *t, struct pq_res
 {
 	enum pq_resume_reason reason = PQ_RESUME_MALFORMED;
 	if (s == NULL) { return reason; }
-	if (profile == PQ_RESUME_V11 && (!l4 || !bonded)) { reason = PQ_RESUME_L4_REQUIRED; goto fail; }
+	if ((profile == PQ_RESUME_V11 || profile == PQ_RESUME_V12) && (!l4 || !bonded)) { reason = PQ_RESUME_L4_REQUIRED; goto fail; }
 	if (s->state != PQ_RESUME_PENDING_P || now >= s->deadline_ms) { goto fail; }
 	reason = pq_resume_eligible(t, profile, peer, now); if (reason != PQ_RESUME_OK) { goto fail; }
 	pq_v1_cp3_clear(s->keys.th, 32U); pq_v1_cp3_clear(s->keys.confirm_c, 32U); pq_v1_cp3_clear(s->keys.confirm_p, 32U);

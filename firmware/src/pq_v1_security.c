@@ -318,12 +318,10 @@ static void numeric_comparison_reply(bool accept, uint32_t generation)
 	}
 	if (accept) {
 		err = bt_conn_auth_passkey_confirm(conn);
-		LOG_INF("Numeric Comparison ACCEPTED by operator (%06u): %d",
-			passkey, err);
+		LOG_INF("Numeric Comparison ACCEPTED by operator: %d", err);
 	} else {
 		err = bt_conn_auth_cancel(conn);
-		LOG_WRN("Numeric Comparison REJECTED by operator (%06u): %d",
-			passkey, err);
+		LOG_WRN("Numeric Comparison REJECTED by operator: %d", err);
 		k_mutex_lock(&state_lock, K_FOREVER);
 		if (conn == tracked_conn) {
 			set_state_locked(PQ_V1_SEC_FAILED);
@@ -389,7 +387,7 @@ static void auth_passkey_display(struct bt_conn *conn, unsigned int passkey)
 	 * validating Numeric Comparison with an explicit decision on both peers.
 	 */
 	log_peer("SMP Passkey Entry display requested", conn);
-	LOG_INF("Passkey to enter on the peer: %06u", passkey);
+	ARG_UNUSED(passkey);
 	/* CP1 validates Numeric Comparison with explicit decisions on both peers. */
 	k_mutex_lock(&state_lock, K_FOREVER);
 	if (conn == tracked_conn) {
@@ -432,7 +430,12 @@ static void auth_passkey_confirm(struct bt_conn *conn, unsigned int passkey)
 	 * the Windows console and press BUTTON 0 (accept) or BUTTON 1 (reject).
 	 */
 	LOG_INF("========================================");
+#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+	/* Operator display on UART. The v1.2 overlay keeps printk out of the logger. */
+	printk("NUMERIC COMPARISON VALUE: %06u\n", passkey);
+#else
 	LOG_INF("NUMERIC COMPARISON VALUE: %06u", passkey);
+#endif
 	LOG_INF("Compare with the Windows Python console PIN. Release buttons first.");
 	LOG_INF("BUTTON 0 = ACCEPT    BUTTON 1 = REJECT");
 	LOG_INF("Timeout: %u ms", CONFIG_PQ_V1_NUMERIC_COMPARISON_TIMEOUT_MS);
@@ -564,6 +567,9 @@ static void security_changed(struct bt_conn *conn, bt_security_t level,
 			bt_conn_unref(pending);
 		}
 		LOG_WRN("PQ GATT gate: CLOSED (security failure)");
+#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+		v12_security_lost(conn);
+#endif
 		return;
 	}
 
@@ -604,6 +610,9 @@ static void security_changed(struct bt_conn *conn, bt_security_t level,
 		LOG_INF("PQ GATT gate: OPEN (authenticated Security Mode 1 Level 4)");
 	} else {
 		LOG_WRN("PQ GATT gate: CLOSED (Level 4 not established; fail closed)");
+#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+		v12_security_lost(conn);
+#endif
 	}
 }
 

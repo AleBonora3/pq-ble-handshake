@@ -70,6 +70,10 @@ void pq_v1_security_on_disconnected(struct bt_conn *conn);
  * Level 2/3 and unauthenticated Secure Connections are never accepted.
  */
 bool pq_v1_security_conn_is_l4(struct bt_conn *conn);
+#if defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+/* Called after the security lock is released whenever the L4 gate closes. */
+void v12_security_lost(struct bt_conn *conn);
+#endif
 
 /* Snapshot of the live security state for the PQV1 SEC_INFO attestation. */
 int pq_v1_security_query(struct bt_conn *conn,

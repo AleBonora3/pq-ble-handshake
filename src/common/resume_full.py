@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 
 from . import phase7 as hybrid, v1_smp_mlkem as v1
-from .resumption import V08, V11, Ticket, domain, sized, lp
+from .resumption import V08, V11, V12, Ticket, domain, sized, lp
 from .v1_cp3 import clear, expand, verify_data
 
 
@@ -27,13 +27,15 @@ def parse_full(profile, raw):
     return hybrid.parse_phase7_frame(adapted) if profile == V08 else v1.parse_v1_frame(adapted)
 
 
-def security_info(raw):
-    frame = parse_full(V11, raw)
+def security_info(raw, profile=V11):
+    if profile not in (V11, V12):
+        raise ValueError("SMP profile required")
+    frame = parse_full(profile, raw)
     if frame.subtype != v1.V1_SEC_INFO:
-        raise ValueError("expected v1.1 SEC_INFO")
-    level, flags, key_size, profile = frame.payload
-    if (level, flags, key_size, profile) != (4, 7, 16, V11):
-        raise ValueError("v1.1 requires authenticated SC L4, 16-byte key and open gate")
+        raise ValueError("expected SEC_INFO")
+    level, flags, key_size, claimed = frame.payload
+    if (level, flags, key_size, claimed) != (4, 7, 16, profile):
+        raise ValueError("expected authenticated SC L4, 16-byte key and open gate")
     return v1.V1SecurityInfo(level, True, True, True, key_size, profile)
 
 
@@ -48,7 +50,7 @@ class FullHandshake:
         self.application = self.sas_key = self.app_c2p = self.app_p2c = bytearray()
         self.ticket = None
 
-    def begin(self, ss, pk, ct, sid, *, ecdh=None, central_public=None, peripheral_public=None, sec=None):
+    def begin(self, ss, pk, ct, sid, *, ecdh=None, central_public=None, peripheral_public=None, sec=None, full=None, offer=None):
         try:
             if self.state != "NEW":
                 raise ValueError("full handshake already started")
@@ -62,6 +64,12 @@ class FullHandshake:
                 baseline = hybrid.build_phase7_transcript(sid, pk, ct, central_public, peripheral_public)
                 canonical = lp(d) + baseline[2+len(hybrid.PHASE7_DOMAIN):]
                 ikm = bytearray(hybrid.build_hybrid_ikm(ss, ecdh))
+            elif self.profile == V12:
+                from . import v12
+                canonical = v12.canonical(sec, full, offer, pk, ct)
+                if sid != full[9:25]:
+                    raise ValueError("mismatched full session ID")
+                ikm = bytearray(ss)
             else:
                 security_info(sec)
                 canonical = d+b"/CP3-TRANSCRIPT"+sec+pk+ct+encode_full(self.profile, v1.V1_START_CP3, sid)

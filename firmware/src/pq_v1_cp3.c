@@ -2,7 +2,7 @@
 #include <string.h>
 #include <psa/crypto.h>
 #include "pq_v1_cp3.h"
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 #include "pq_resume.h"
 #endif
 
@@ -181,8 +181,8 @@ int pq_v1_cp3_finish(struct pq_v1_cp3_handshake *h,
 	if (ret == 0) { ret = pq_v1_cp3_chain(th1, finished_p, 40U, th2); }
 	if (ret == 0) { ret = pq_v1_cp3_expand(h->prk, PQ_V1_CP3_APP_C2P_LABEL, th2, app->c2p); }
 	if (ret == 0) { ret = pq_v1_cp3_expand(h->prk, PQ_V1_CP3_APP_P2C_LABEL, th2, app->p2c); }
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
-	if (ret == 0) { ret = pq_resume_root(PQ_RESUME_V11, h->prk, th2, app->resume_root); }
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+	if (ret == 0) { ret = pq_resume_root(PQ_APP_VERSION, h->prk, th2, app->resume_root); }
 	if (ret == 0) { memcpy(app->full_th, th2, 32U); }
 #endif
 out:

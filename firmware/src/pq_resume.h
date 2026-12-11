@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #define PQ_RESUME_V08 0x08U
+#define PQ_RESUME_V12 0x12U
 #define PQ_RESUME_V11 0x11U
 #define PQ_RESUME_TTL_MS INT64_C(86400000)
 #define PQ_RESUME_MAX_USES 100U

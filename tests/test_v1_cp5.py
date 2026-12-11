@@ -3,6 +3,7 @@ import asyncio
 import subprocess
 from types import SimpleNamespace
 
+from bleak.backends.service import BleakGATTServiceCollection
 import pytest
 
 from src.central import ble_client, v1_cp3, v1_cp4
@@ -254,7 +255,7 @@ async def test_real_transport_replacement_retires_session(keypair, monkeypatch, 
     client._device, client._client = device, modeled.raw_client
     client._v1_cp3_session, client._v1_cp4_session = app.handshake, app
     client._v1_cp3_link = client._v1_notify_link = modeled.raw_client
-    fresh = SimpleNamespace(is_connected=True, mtu_size=247, services="modeled")
+    fresh = SimpleNamespace(is_connected=True, mtu_size=247, services=BleakGATTServiceCollection())
     async def connect(): pass
     async def scan(*args, **kwargs): return device
     fresh.connect = connect
