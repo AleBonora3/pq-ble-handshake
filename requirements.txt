@@ -1,10 +1,7 @@
-bleak>=0.21.0
-cryptography>=41.0.0
+-r requirements-runtime.txt
 matplotlib>=3.7.0
 pytest>=7.0.0
 pytest-asyncio>=0.21.0
-liboqs-python>=0.10.0
-pyserial>=3.5; sys_platform == "win32"
 # liboqs-python richiede liboqs compilato e installato nel sistema.
 # Procedura (Ubuntu/Debian):
 #   sudo apt install libssl-dev cmake build-essential

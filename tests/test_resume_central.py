@@ -10,7 +10,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 import pytest
 
-from src.central import resumption as run, main
+from src.central import main, phase7_auth
+from src.central import resumption as run
 from src.common import resumption as r, phase7 as h, v1_cp4 as app
 from src.common.ml_kem import generate_keypair, decapsulate
 from src.common.resume_full import encode_full, parse_full, FullHandshake, security_info
@@ -216,7 +217,7 @@ def test_full_resume_process_restart_and_no_expensive_operations(setup, monkeypa
     def forbidden(*a, **kw):
         raise AssertionError("expensive/human full-handshake path reached during resume")
     monkeypatch.setattr(run, "encapsulate", forbidden)
-    monkeypatch.setattr(run, "_confirm_sas", forbidden)
+    monkeypatch.setattr(phase7_auth, "_confirm_sas", forbidden)
     monkeypatch.setattr(h, "generate_p256_private_key", forbidden)
     monkeypatch.setattr(h, "derive_p256_ecdh_shared_secret", forbidden)
     # New store object exercises persisted restart semantics.

@@ -53,6 +53,7 @@ from ..common.constants import (
     SESSION_STORE_PATH,
 )
 from .ble_client import BLECentralClient
+from .winrt_pairing import confirm_numeric_comparison_on_dk
 from .mlkem_e2e import Phase2E2EError, run_phase2_e2e
 from .phase3_secure import Phase3SecureError, run_phase3_secure
 from .phase5_auth import (
@@ -887,20 +888,6 @@ async def _run_phase6_bidirectional_cli(
                 exc,
             )
             
-async def _confirm_numeric_comparison(pin: str) -> bool:
-    """Human decision on the Central; never auto-accept."""
-
-    print()
-    print("=" * 56)
-    print(f"  SMP NUMERIC COMPARISON (Windows shows): {pin}")
-    print("  The nRF54L15 DK prints its own value on UART.")
-    print("  On the DK: BUTTON 0 = accept, BUTTON 1 = reject.")
-    print("=" * 56)
-    from .winrt_pairing import read_console_line
-    answer = await read_console_line("Do BOTH values match? Type 'yes' to accept, 'no' to reject: ")
-    return answer.strip().lower() in ("y", "yes")
-
-
 async def _run_resumption_cli(args) -> int:
     from .resumption import run_session, NegativePassed
     from ..common.resumption import V08, V11, V12
@@ -910,7 +897,7 @@ async def _run_resumption_cli(args) -> int:
         if not await client.scan_and_connect(timeout=15):
             return 1
         result = await run_session(client, profile, force_full=args.resume_full,
-            confirm_numeric_comparison=_confirm_numeric_comparison,
+            confirm_numeric_comparison=confirm_numeric_comparison_on_dk,
             pairing_timeout=args.v1_pairing_timeout, negative=args.resume_negative_test_only)
         print(f"v{profile >> 4}.{profile & 15} {result.scenario} {result.path}: "
               f"APP_SECURE, {result.rounds} authenticated round trips; ticket saved={result.ticket_saved}")
@@ -960,7 +947,7 @@ async def _run_v1_smp_l4_mlkem_cli(args) -> int:
         run = run_v1_cp4 if cp4 else run_v1_cp3 if cp3 else run_v1_cp2 if cp2 else run_v1_cp1
         result = await run(
             client,
-            confirm_numeric_comparison=_confirm_numeric_comparison,
+            confirm_numeric_comparison=confirm_numeric_comparison_on_dk,
             negative_test=negative_test,
             unpair_first=args.v1_unpair_first,
             pairing_timeout=args.v1_pairing_timeout,

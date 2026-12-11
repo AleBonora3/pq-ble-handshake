@@ -154,9 +154,9 @@ def _provision(args, pair):
 
 async def _run(args, pair):
     from .ble_client import BLECentralClient
-    from .main import _confirm_numeric_comparison
     from .measurement import Recorder
     from .resumption import run_session
+    from .winrt_pairing import confirm_numeric_comparison_on_dk
 
     record = pair.load()
     try:
@@ -172,7 +172,7 @@ async def _run(args, pair):
             session = asyncio.create_task(run_session(
                 client, V13, store=pair.tickets, credential=credential,
                 force_full=args.full, pairing_timeout=args.pairing_timeout,
-                confirm_numeric_comparison=_confirm_numeric_comparison,
+                confirm_numeric_comparison=confirm_numeric_comparison_on_dk,
             ))
         result = await session
         timestamps = {event["name"]: event["offset_ns"] for event in recorder.events}
