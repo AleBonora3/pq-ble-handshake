@@ -13,7 +13,7 @@ import time
 
 from .v1_cp3 import clear, expand
 
-V08, V11, V12 = 0x08, 0x11, 0x12
+V08, V11, V12, V13 = 0x08, 0x11, 0x12, 0x13
 TTL = 24 * 60 * 60
 MAX_RESUMES = 100
 REPLAY_CAPACITY = 128
@@ -42,6 +42,8 @@ class ResumeError(ValueError):
 
 
 def domain(profile):
+    if profile == V13:
+        return b"PQ-BLE-HANDSHAKE-v1.3"
     if profile == V12:
         return b"PQ-BLE-HANDSHAKE-v1.2"
     if profile not in (V08, V11):
@@ -95,8 +97,15 @@ def context(profile, rid, sid, nc, np=None):
 
 
 def auth(profile, root, label, rid, sid, nc, np=None):
-    return hmac.digest(sized(root, 32), domain(profile) + b"/RESUME-" + label
-                       + context(profile, rid, sid, nc, np), "sha256")
+    name = domain(profile) + b"/RESUME-" + label
+    data = name + context(profile, rid, sid, nc, np)
+    if profile != V13:
+        return hmac.digest(sized(root, 32), data, "sha256")
+    key = expand(sized(root, 32), name + b"-KEY", bytes(32))
+    try:
+        return hmac.digest(key, data, "sha256")
+    finally:
+        clear(key)
 
 
 def transcript(profile, rid, sid, nc, np):
@@ -184,7 +193,7 @@ class Ticket:
 
 
 class CentralResume:
-    def __init__(self, ticket, *, now=None):
+    def __init__(self, ticket, *, now=None, credential=None):
         ticket.check(ticket.profile, ticket.peer, time.time() if now is None else now)
         self.ticket = ticket
         self.profile = ticket.profile
@@ -192,6 +201,14 @@ class CentralResume:
         self.session_id = secrets.token_bytes(16)
         self.nc = secrets.token_bytes(32)
         self.keys = None
+        if self.profile == V13 and credential is None:
+            raise ResumeError(Reason.BAD_AUTH)
+        self._credential = credential
+
+    def _resume_key(self):
+        if self.profile == V13:
+            return self._credential.resume_key(self.ticket.root)
+        return bytearray(self.ticket.root)
 
     def begin(self):
         if self.state != "NEW":
@@ -199,7 +216,11 @@ class CentralResume:
             raise ResumeError(Reason.MALFORMED)
         self.state = "WAIT_ACCEPT"
         t = self.ticket
-        mac = auth(self.profile, t.root, b"INIT", t.rid, self.session_id, self.nc)
+        key = self._resume_key()
+        try:
+            mac = auth(self.profile, key, b"INIT", t.rid, self.session_id, self.nc)
+        finally:
+            clear(key)
         return encode(self.profile, INIT, t.rid + self.session_id + self.nc + mac)
 
     @property
@@ -216,10 +237,14 @@ class CentralResume:
                 raise ResumeError(Reason.MALFORMED)
             _, payload = parse(raw, self.profile, ACCEPT)
             t, np = self.ticket, payload[:32]
-            expected = auth(self.profile, t.root, b"ACCEPT", t.rid, self.session_id, self.nc, np)
-            if not hmac.compare_digest(expected, payload[32:]):
-                raise ResumeError(Reason.BAD_AUTH)
-            self.keys = SessionKeys(self.profile, t.root, t.rid, self.session_id, self.nc, np)
+            key = self._resume_key()
+            try:
+                expected = auth(self.profile, key, b"ACCEPT", t.rid, self.session_id, self.nc, np)
+                if not hmac.compare_digest(expected, payload[32:]):
+                    raise ResumeError(Reason.BAD_AUTH)
+                self.keys = SessionKeys(self.profile, key, t.rid, self.session_id, self.nc, np)
+            finally:
+                clear(key)
             self.state = "WAIT_FINISH_P"
             return encode(self.profile, FINISH_C, self.keys.finish(True))
         except BaseException:
@@ -244,6 +269,7 @@ class CentralResume:
         if self.keys:
             self.keys.clear()
         self.session_id = self.nc = b""
+        self._credential = None
         self.state = "CLOSED"
 
 
@@ -253,46 +279,54 @@ class PeripheralResume:
     A full replay cache refuses further INITs without destroying the ticket.
     No accepted nonce or session ID is evicted during the ticket lifetime.
     """
-    def __init__(self, profile, ticket=None, *, clock=time.monotonic):
+    def __init__(self, profile, ticket=None, *, clock=time.monotonic, credential=None):
         self.profile, self.ticket, self.clock = profile, ticket, clock
         self.keys = None
         self.state = "IDLE"
         self.session_id = b""
         self.deadline = 0
+        self.credential = credential
 
     def init(self, raw, peer, *, l4=False, bonded=False):
         try:
             if self.state != "IDLE":
                 raise ResumeError(Reason.REPLAY)
             _, payload = parse(raw, self.profile, INIT)
-            if self.profile in (V11, V12) and not (l4 and bonded):
+            if self.profile in (V11, V12, V13) and not (l4 and bonded):
                 raise ResumeError(Reason.L4_REQUIRED)
             if self.ticket is None:
                 raise ResumeError(Reason.NO_TICKET)
             t = self.ticket
             t.check(self.profile, peer, self.clock())
             rid, sid, nc, tag = payload[:16], payload[16:32], payload[32:64], payload[64:]
-            if not hmac.compare_digest(rid, t.rid) or not hmac.compare_digest(tag,
-                    auth(self.profile, t.root, b"INIT", rid, sid, nc)):
+            if self.profile == V13 and self.credential is None:
                 raise ResumeError(Reason.BAD_AUTH)
-            if any(nc == old_nc or sid == old_sid for old_nc, old_sid in t.replay):
-                raise ResumeError(Reason.REPLAY)
-            if len(t.replay) >= REPLAY_CAPACITY:
-                raise ResumeError(Reason.REPLAY_CACHE_FULL)
-            t.replay.append((nc, sid))
-            np = secrets.token_bytes(32)
-            self.keys = SessionKeys(self.profile, t.root, rid, sid, nc, np)
-            self.session_id = sid
-            self.deadline = self.clock() + 30
-            self.state = "WAIT_FINISH_C"
-            return encode(self.profile, ACCEPT, np + auth(self.profile, t.root, b"ACCEPT", rid, sid, nc, np))
+            key = (self.credential.resume_key(t.root) if self.profile == V13
+                   else bytearray(t.root))
+            try:
+                if not hmac.compare_digest(rid, t.rid) or not hmac.compare_digest(tag,
+                        auth(self.profile, key, b"INIT", rid, sid, nc)):
+                    raise ResumeError(Reason.BAD_AUTH)
+                if any(nc == old_nc or sid == old_sid for old_nc, old_sid in t.replay):
+                    raise ResumeError(Reason.REPLAY)
+                if len(t.replay) >= REPLAY_CAPACITY:
+                    raise ResumeError(Reason.REPLAY_CACHE_FULL)
+                t.replay.append((nc, sid))
+                np = secrets.token_bytes(32)
+                self.keys = SessionKeys(self.profile, key, rid, sid, nc, np)
+                self.session_id = sid
+                self.deadline = self.clock() + 30
+                self.state = "WAIT_FINISH_C"
+                return encode(self.profile, ACCEPT, np + auth(self.profile, key, b"ACCEPT", rid, sid, nc, np))
+            finally:
+                clear(key)
         except BaseException:
             self.disconnect()
             raise
 
     def finish(self, raw, *, l4=False, bonded=False):
         try:
-            if self.profile in (V11, V12) and not (l4 and bonded):
+            if self.profile in (V11, V12, V13) and not (l4 and bonded):
                 raise ResumeError(Reason.L4_REQUIRED)
             if self.state != "WAIT_FINISH_C" or self.clock() >= self.deadline:
                 raise ResumeError(Reason.MALFORMED)

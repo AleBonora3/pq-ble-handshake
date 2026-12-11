@@ -57,6 +57,7 @@ See the [design](docs/research/session-resumption-design.md),
 | v0.8 hybrid + session resumption | **COMPLETE / software validated / core hardware validated** |
 | v1.1 SMP L4 + ML-KEM + session resumption | **COMPLETE / software validated / core hardware validated** |
 | v1.2 SMP L4 + ephemeral ML-KEM + session resumption | [Software and core hardware validated](docs/research/v1.2-protocol-specification.md#build-e-verifica) |
+| v1.3 SMP L4 + pairwise PSK + ephemeral ML-KEM + session resumption | [Test software e prova sul DK](docs/research/v1.3-protocol-specification.md#stato-del-dk) |
 
 ### v1.0 checkpoints
 
@@ -229,6 +230,48 @@ Full milestone:
 
 ---
 
+
+## v1.3 — Autenticazione applicativa mutua
+
+Il profilo `0x13` richiede BLE L4 e una PSK casuale da 256 bit per coppia. Il full handshake combina PSK e ML-KEM-768 effimero. La ripresa verifica la credenziale corrente insieme a un ticket della stessa generazione e produce nuove chiavi e IV AES-256-GCM. La credenziale Windows è protetta con DPAPI. Il DK riceve la credenziale via USB e la mantiene in RAM fino al reset.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build_v1_cp3.ps1 -Profile v13 -BuildDirectory C:\pq_ble\firmware\build_v13_local
+```
+
+Creare la coppia locale una sola volta.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.central.v13 --pair laboratorio create
+```
+
+Caricare la credenziale a ogni avvio del DK. Chiudere prima il terminale seriale e premere RESET quando la CLI lo chiede.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.central.v13 --pair laboratorio load-dk --port COM7
+```
+
+Per la console, usare la porta che mostra il banner Zephyr dopo RESET, a 115200 baud, 8N1 e senza controllo di flusso. Sul DK della prova è COM7. Il firmware emette `PQ13-BOOT` in attesa della credenziale e `PQ13-OK` quando la accetta. La CLI conferma il caricamento e il DK inizia ad annunciare `PQ-BLE-v1.3`.
+
+### Riabbinamento dopo la rimozione dell’associazione Windows
+
+Se PowerShell riporta `paired=False` e il pairing termina con `FAILED` prima del confronto numerico, controllare COM7. La riga `Stored DK bond found` indica che il DK conserva ancora il bond del PC. Nella prova, il riabbinamento dalle impostazioni Bluetooth di Windows ha risolto questo stato.
+
+1. Lasciare il DK acceso, riaprire COM7 dopo `load-dk` e terminare eventuali comandi `run` in corso.
+2. In Windows aprire **Impostazioni → Bluetooth e dispositivi → Aggiungi dispositivo → Bluetooth** e selezionare **PQ-BLE-v1.3**.
+3. Confrontare le nuove sei cifre di Windows con `NUMERIC COMPARISON VALUE` su COM7. Se coincidono, premere **BUTTON 0** sul DK e confermare in Windows. Se differiscono o Windows non mostra un codice, annullare il tentativo. Il pulsante **BUTTON 3** cancella tutti i bond salvati sul DK.
+
+### Verifica sul DK
+
+Dopo il provisioning, eseguire un comando alla volta. Al primo abbinamento la CLI può chiedere il confronto numerico. Verificare che il codice corrisponda a quello su COM7, premere **BUTTON 0** e digitare `yes` nella CLI. Se i codici differiscono, premere **BUTTON 1** e digitare `no`. Attendere `APP_SECURE` prima del comando successivo e lasciare il DK acceso per tutte e tre le prove.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.central.v13 --pair laboratorio run --full
+.\.venv\Scripts\python.exe -m src.central.v13 --pair laboratorio run --full
+.\.venv\Scripts\python.exe -m src.central.v13 --pair laboratorio run
+```
+
+Il log deve mostrare `level=L4`, due `full: APP_SECURE` e infine `bonded resume: APP_SECURE` con `riprese 1`. Dopo un riabbinamento riuscito, entrambi i full sono `bonded full`. Ogni sessione deve riportare due scambi AES-GCM. [Specifica v1.3 e risultati sul DK](docs/research/v1.3-protocol-specification.md#ripetizione-manuale-dopo-una-nuova-associazione-windows)
 
 ## v0.8 / v1.1 — Application session resumption
 

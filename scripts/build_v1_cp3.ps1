@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('v1', 'v07', 'v08', 'v11', 'v12')][string]$Profile = 'v1',
+    [ValidateSet('v1', 'v07', 'v08', 'v11', 'v12', 'v13')][string]$Profile = 'v1',
     [string]$NcsRoot = 'C:\ncs\v3.0.0',
     [string]$Toolchain = 'C:\ncs\toolchains\0b393f9e1b',
     [switch]$Incremental,
@@ -26,6 +26,7 @@ $buildName = switch ($Profile) { 'v1' { 'build_v1_cp3' }; 'v07' { 'build_v07_cp3
 $buildDir = Join-Path $repoRoot "firmware\$buildName"
 $logDir = Join-Path $repoRoot 'firmware\build_cp3_logs'
 if ($Profile -eq 'v12') { $logDir = Join-Path $repoRoot 'firmware\build_v12_logs' }
+if ($Profile -eq 'v13') { $logDir = Join-Path $repoRoot 'firmware\build_v13_logs' }
 if ($BuildDirectory) { $buildDir = [IO.Path]::GetFullPath($BuildDirectory) }
 if ($LogDirectory) { $logDir = [IO.Path]::GetFullPath($LogDirectory) }
 # west --pristine may recursively replace the build directory. Keep custom
@@ -38,6 +39,7 @@ if (-not $buildDir.StartsWith($firmwareRoot, [StringComparison]::OrdinalIgnoreCa
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $configArgs = @('-DCONF_FILE=prj.conf', '-DDEBUG_THREAD_INFO=Off', '-Dfirmware_DEBUG_THREAD_INFO=Off')
 if ($Profile -eq 'v12') { $configArgs += '-DEXTRA_CONF_FILE=v1_smp_l4_mlkem.conf;v12_security.conf' }
+elseif ($Profile -eq 'v13') { $configArgs += '-DEXTRA_CONF_FILE=v1_smp_l4_mlkem.conf;v13_application_auth.conf' }
 elseif ($Profile -eq 'v11') { $configArgs += '-DEXTRA_CONF_FILE=v1_smp_l4_mlkem.conf;v11_smp_l4_mlkem_resume.conf' }
 elseif ($Profile -eq 'v08') { $configArgs += '-DEXTRA_CONF_FILE=v08_resume_hybrid.conf' }
 elseif ($Profile -eq 'v1') { $configArgs += '-DEXTRA_CONF_FILE=v1_smp_l4_mlkem.conf' }

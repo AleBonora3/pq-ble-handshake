@@ -13,8 +13,12 @@
 #include "pq_resume.h"
 #include "pq_v1_cp3.h"
 #include "pq_v1_cp4.h"
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 #include "pq_v1_security.h"
+#endif
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+#include "pq_v13.h"
+static uint8_t ticket_binding[PQ_V13_BINDING_SIZE];
 #endif
 
 LOG_MODULE_REGISTER(pq_resume, LOG_LEVEL_INF);
@@ -26,7 +30,7 @@ static uint64_t rx_c2p, tx_p2c;
 #if defined(CONFIG_PQ_PROFILE_V08_RESUME_HYBRID)
 static bool hybrid_pending;
 #endif
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 static bool bond_at_connect;
 struct lookup { const bt_addr_le_t *peer; bool found; };
 static void find_bond(const struct bt_bond_info *bond, void *data)
@@ -47,7 +51,10 @@ static bool has_bond(struct bt_conn *conn)
 #endif
 static bool protected_link(void)
 {
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+	if (!pq_v13_active_credential()->valid) { return false; }
+#endif
+#if defined(PQ_PROFILE_SMP_RESUME)
 	return owner != NULL && pq_v1_security_conn_is_l4(owner);
 #else
 	return owner != NULL;
@@ -55,7 +62,7 @@ static bool protected_link(void)
 }
 static bool resume_bond(void)
 {
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 	return owner != NULL && bond_at_connect && has_bond(owner);
 #else
 	return true;
@@ -64,7 +71,7 @@ static bool resume_bond(void)
 static void peer_identity(uint8_t peer[7])
 {
 	memset(peer, 0, 7U);
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 	if (owner != NULL) {
 		const bt_addr_le_t *addr = bt_conn_get_dst(owner);
 		peer[0] = addr->type; memcpy(peer+1U, addr->a.val, 6U);
@@ -104,7 +111,7 @@ void pq_resume_service_connected(struct bt_conn *conn)
 	clear_session();
 	if (owner != NULL) { bt_conn_unref(owner); }
 	owner = bt_conn_ref(conn);
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 	bond_at_connect = has_bond(conn);
 #endif
 	(void)pq_resume_eligible(&ticket, PQ_APP_VERSION, ticket.peer, k_uptime_get());
@@ -126,7 +133,7 @@ void pq_resume_service_bond_changed(void)
 {
 	k_mutex_lock(&resume_lock, K_FOREVER);
 	pq_resume_invalidate(&ticket); clear_session();
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 	bond_at_connect = false;
 #endif
 	schedule_expiry(); k_mutex_unlock(&resume_lock);
@@ -139,24 +146,36 @@ bool pq_resume_service_busy(void)
 	k_mutex_unlock(&resume_lock); return busy;
 }
 int pq_resume_service_full(const uint8_t root[32], const uint8_t th[32],
-	const uint8_t c2p[32], const uint8_t p2c[32], const uint8_t sid[16])
+	const uint8_t c2p[32], const uint8_t p2c[32], const uint8_t sid[16]
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+	, const uint8_t iv_c2p[12], const uint8_t iv_p2c[12]
+#endif
+)
 {
 	uint8_t peer[7]; int ret = -EACCES;
 	k_mutex_lock(&resume_lock, K_FOREVER);
 	clear_session(); peer_identity(peer);
 	if (!protected_link()) { goto out; }
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 	/* Cold pairing may have reached L4 before identity distribution/bond
 	 * completion. Never issue a ticket against that intermediate address. */
 	if (!has_bond(owner)) { goto out; }
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+	memcpy(session.keys.iv_c2p, iv_c2p, sizeof(session.keys.iv_c2p));
+	memcpy(session.keys.iv_p2c, iv_p2c, sizeof(session.keys.iv_p2c));
+#else
 	if (pq_v1_cp4_iv(c2p, sid, PQ_V1_APP_C2P, session.keys.iv_c2p) != 0 ||
 	    pq_v1_cp4_iv(p2c, sid, PQ_V1_APP_P2C, session.keys.iv_p2c) != 0) { goto out; }
+#endif
 #else
 	ARG_UNUSED(c2p); ARG_UNUSED(p2c);
 #endif
 	ret = pq_resume_issue(&ticket, PQ_APP_VERSION, root, th, peer, k_uptime_get(), true);
 	if (ret == 0) {
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+		memcpy(ticket_binding, pq_v13_active_credential()->binding, sizeof(ticket_binding));
+#endif
+#if defined(PQ_PROFILE_SMP_RESUME)
 		memcpy(session.keys.c2p, c2p, 32U); memcpy(session.keys.p2c, p2c, 32U);
 #endif
 		memcpy(session.sid, sid, 16U); session.state = PQ_RESUME_SECURE;
@@ -194,7 +213,7 @@ int pq_resume_service_control(struct bt_conn *conn, const struct bt_gatt_attr *a
 {
 	uint8_t peer[7], nonce[32] = {0}, response[72] = {0}, plain[16] = {0};
 	size_t response_len = 0U;
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 	size_t plain_len = 0U;
 #endif
 	enum pq_resume_reason reason = PQ_RESUME_MALFORMED;
@@ -204,9 +223,23 @@ int pq_resume_service_control(struct bt_conn *conn, const struct bt_gatt_attr *a
 	peer_identity(peer);
 	if (len >= 4U && memcmp(wire, "PQRS", 4U) == 0) {
 		if (len == PQ_RESUME_INIT_SIZE && wire[5] == PQ_RESUME_INIT) {
+			const uint8_t *resume_key = NULL;
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+			uint8_t key[32];
+			const struct pq_v13_credential *credential = pq_v13_active_credential();
+			if (ticket.valid && !pq_v1_cp3_equal(ticket_binding, credential->binding)) {
+				pq_resume_invalidate(&ticket);
+			}
+			if (ticket.valid && !pq_v13_resume_key(credential, ticket.root, key)) {
+				resume_key = key;
+			}
+#endif
 			if (psa_generate_random(nonce, sizeof(nonce)) != PSA_SUCCESS) { reason = PQ_RESUME_INTERNAL_ERROR; }
-			else { reason = pq_resume_accept(&ticket, &session, PQ_APP_VERSION, peer,
-				protected_link(), resume_bond(), k_uptime_get(), wire, len, nonce, response); }
+			else { reason = pq_resume_accept_with_key(&ticket, &session, PQ_APP_VERSION, peer,
+				protected_link(), resume_bond(), k_uptime_get(), wire, len, nonce, response, resume_key); }
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+			pq_v1_cp3_clear(key, sizeof(key));
+#endif
 			response_len = PQ_RESUME_ACCEPT_SIZE;
 		} else if (len == PQ_RESUME_FINISH_SIZE && wire[5] == PQ_RESUME_FINISH_C) {
 			reason = pq_resume_finish(&ticket, &session, PQ_APP_VERSION, peer,

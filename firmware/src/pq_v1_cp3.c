@@ -2,7 +2,7 @@
 #include <string.h>
 #include <psa/crypto.h>
 #include "pq_v1_cp3.h"
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(PQ_PROFILE_SMP_RESUME)
 #include "pq_resume.h"
 #endif
 
@@ -117,14 +117,14 @@ int pq_v1_cp3_verify_data(const uint8_t key[32], const char *label,
 	return labeled_mac(key, label, th, false, output);
 }
 
-int pq_v1_cp3_derive(uint8_t ss[32], const uint8_t th0[32],
+int pq_v1_cp3_derive_with_salt(uint8_t ss[32], const uint8_t salt[32], const uint8_t th0[32],
 	struct pq_v1_cp3_handshake *h)
 {
 	int ret = -EINVAL;
-	if (ss == NULL || th0 == NULL || h == NULL) { goto out; }
+	if (ss == NULL || salt == NULL || th0 == NULL || h == NULL) { goto out; }
 	pq_v1_cp3_clear(h, sizeof(*h));
 	memcpy(h->th0, th0, 32U);
-	ret = pq_crypto_mac(th0, ss, 32U, h->prk); /* HKDF-Extract(TH0, SS_MLKEM). */
+	ret = pq_crypto_mac(salt, ss, 32U, h->prk);
 	pq_v1_cp3_clear(ss, 32U);
 	if (ret == 0) {
 		ret = pq_v1_cp3_expand(h->prk, PQ_V1_CP3_FINISHED_C_LABEL, th0, h->finished_c);
@@ -136,6 +136,12 @@ out:
 	if (ss != NULL) { pq_v1_cp3_clear(ss, 32U); }
 	if (ret != 0 && h != NULL) { pq_v1_cp3_clear(h, sizeof(*h)); }
 	return ret;
+}
+
+int pq_v1_cp3_derive(uint8_t ss[32], const uint8_t th0[32],
+	struct pq_v1_cp3_handshake *h)
+{
+	return pq_v1_cp3_derive_with_salt(ss, th0, th0, h);
 }
 
 int pq_v1_cp3_chain(const uint8_t th[32], const uint8_t *frame,
@@ -181,7 +187,13 @@ int pq_v1_cp3_finish(struct pq_v1_cp3_handshake *h,
 	if (ret == 0) { ret = pq_v1_cp3_chain(th1, finished_p, 40U, th2); }
 	if (ret == 0) { ret = pq_v1_cp3_expand(h->prk, PQ_V1_CP3_APP_C2P_LABEL, th2, app->c2p); }
 	if (ret == 0) { ret = pq_v1_cp3_expand(h->prk, PQ_V1_CP3_APP_P2C_LABEL, th2, app->p2c); }
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
+#if defined(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
+	if (ret == 0) { ret = pq_v1_cp3_expand(h->prk, PQ_APP_DOMAIN "/FULL-IV-C2P", th2, verify); }
+	if (ret == 0) { memcpy(app->iv_c2p, verify, sizeof(app->iv_c2p)); }
+	if (ret == 0) { ret = pq_v1_cp3_expand(h->prk, PQ_APP_DOMAIN "/FULL-IV-P2C", th2, verify); }
+	if (ret == 0) { memcpy(app->iv_p2c, verify, sizeof(app->iv_p2c)); }
+#endif
+#if defined(PQ_PROFILE_SMP_RESUME)
 	if (ret == 0) { ret = pq_resume_root(PQ_APP_VERSION, h->prk, th2, app->resume_root); }
 	if (ret == 0) { memcpy(app->full_th, th2, 32U); }
 #endif

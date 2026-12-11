@@ -13,8 +13,10 @@ set(MLKEM_NATIVE_DIR
 )
 
 target_sources(app PRIVATE ${MLKEM_NATIVE_DIR}/mlkem_native.c)
-if(CONFIG_PQ_PROFILE_V12_SECURITY)
+if(CONFIG_PQ_PROFILE_V12_SECURITY OR CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH)
   target_sources(app PRIVATE src/v12_main.c src/pq_v12.c src/pq_v1_security.c)
+  target_sources_ifdef(CONFIG_PQ_PROFILE_V13_APPLICATION_AUTH app PRIVATE
+    src/pq_v13.c src/pq_v13_provision.c)
 else()
 target_sources(app PRIVATE
     src/main.c

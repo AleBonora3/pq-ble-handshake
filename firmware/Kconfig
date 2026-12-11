@@ -46,6 +46,11 @@ config PQ_PROFILE_V12_SECURITY
 	depends on BT_SMP
 	select PQ_RESUMPTION
 
+config PQ_PROFILE_V13_APPLICATION_AUTH
+	bool "v1.3: L4 + pairwise PSK + ephemeral ML-KEM + application resumption"
+	depends on BT_SMP && UART_CONSOLE
+	select PQ_RESUMPTION
+
 endchoice
 
 config PQ_RESUMPTION
@@ -53,7 +58,7 @@ config PQ_RESUMPTION
 	help
 	  Dedicated symmetric ticket roots in RAM; never persist traffic keys.
 
-if PQ_PROFILE_V10_SMP_L4_MLKEM || PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME || PQ_PROFILE_V12_SECURITY
+if PQ_PROFILE_V10_SMP_L4_MLKEM || PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME || PQ_PROFILE_V12_SECURITY || PQ_PROFILE_V13_APPLICATION_AUTH
 
 config PQ_V1_CP3_TIMEOUT_MS
 	int "CP3 absolute handshake deadline (milliseconds)"
