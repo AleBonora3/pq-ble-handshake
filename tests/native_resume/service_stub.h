@@ -35,7 +35,12 @@ enum bt_security_err { BT_SECURITY_ERR_SUCCESS };
 #define BT_GATT_CCC_NOTIFY 1
 extern bool test_l4, test_bond, test_subscribed;
 extern int test_notify_error, test_notify_drop_l4;
-extern uint8_t test_notification[200];
+#ifdef CONFIG_PQ_PROFILE_V12_SECURITY
+#define TEST_NOTIFICATION_CAPACITY 512
+#else
+#define TEST_NOTIFICATION_CAPACITY 200
+#endif
+extern uint8_t test_notification[TEST_NOTIFICATION_CAPACITY];
 extern size_t test_notification_len;
 static inline struct bt_conn *bt_conn_ref(struct bt_conn *c) { c->refs++; return c; }
 static inline void bt_conn_unref(struct bt_conn *c) { assert(c->refs > 0); c->refs--; }
@@ -50,7 +55,12 @@ static inline void bt_foreach_bond(int id, void (*cb)(const struct bt_bond_info 
 static inline bool bt_gatt_is_subscribed(struct bt_conn *c, const struct bt_gatt_attr *a, int value) {
     (void)c; (void)a; (void)value; return test_subscribed;
 }
+#ifdef CONFIG_PQ_PROFILE_V12_SECURITY
+extern uint16_t test_mtu;
+static inline uint16_t bt_gatt_get_mtu(struct bt_conn *c) { (void)c; return test_mtu; }
+#else
 static inline uint16_t bt_gatt_get_mtu(struct bt_conn *c) { (void)c; return 247; }
+#endif
 static inline int bt_gatt_notify(struct bt_conn *c, const struct bt_gatt_attr *a, const void *wire, size_t len) {
     (void)c; (void)a; assert(len <= sizeof(test_notification));
     if (test_notify_error) return -EIO;
@@ -58,7 +68,11 @@ static inline int bt_gatt_notify(struct bt_conn *c, const struct bt_gatt_attr *a
     if (test_notify_drop_l4) test_l4 = false;
     return 0;
 }
+#ifdef CONFIG_PQ_PROFILE_V12_SECURITY
+int psa_generate_random(uint8_t *out, size_t len);
+#else
 static inline int psa_generate_random(uint8_t *out, size_t len) {
     static uint8_t counter; memset(out, ++counter, len); return 0;
 }
+#endif
 #endif

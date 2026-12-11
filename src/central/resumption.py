@@ -15,7 +15,8 @@ from ..common.v1_cp4 import CentralApplication
 from ..common.ml_kem import encapsulate
 from .phase7_auth import _confirm_sas
 from .v1_smp_mlkem import _run_v1, V1Error
-from . import measurement as measure, winrt_pairing
+from . import measurement as measure, winrt_pairing, v12 as v12_full
+from ..common.v12 import value_budget
 
 logger = logging.getLogger("pq-ble.central.resumption")
 NEGATIVE_MODES = ("init-mac", "accept-mac", "replay-init", "replay-finish", "expired", "max-uses", "pre-l4")
@@ -64,11 +65,11 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
         return raw
 
     async def attest():
-        await client.send_control(encode_full(r.V11, v1.V1_SEC_QUERY))
+        await client.send_control(encode_full(profile, v1.V1_SEC_QUERY))
         sec = await receive()
-        info = security_info(sec)
+        info = security_info(sec, profile)
         measure.mark("security_ready_attested")
-        logger.info("v1.1 security: %s", info.describe())
+        logger.info("SMP profile 0x%02x security: %s", profile, info.describe())
         return sec
 
     def own(value):
@@ -77,8 +78,11 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
     try:
         await client.start_notify(on_notify)
         require_link()
-        if profile == r.V11:
-            await attest()  # Mandatory BEFORE loading/sending any resume secret proof.
+        sec = None
+        if profile == r.V12:
+            value_budget(client.mtu_size)
+        if profile in (r.V11, r.V12):
+            sec = await attest()  # Mandatory BEFORE loading/sending any resume secret proof.
         if not allow_resume:
             store.delete(profile, peer)  # A cold SMP ceremony cannot use the old app ticket.
         ticket = store.load(profile, peer) if allow_resume else None
@@ -155,29 +159,32 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
             secret, ecdh = bytearray(), bytearray()
             private = None
             try:
-                with measure.phase("public_key_transfer"):
-                    pk = bytes(await client.read_fragmented_public_key())
-                require_link()
-                r.sized(pk, 1184)
-                with measure.phase("mlkem_encapsulate"):
-                    ct, ss = encapsulate(pk)
-                secret = bytearray(ss)
-                del ss
-                sid = secrets.token_bytes(16)
-                if profile == r.V08:
-                    with measure.phase("p256_keygen"):
-                        private = hybrid.generate_p256_private_key()
-                    public = hybrid.serialize_p256_public_key(private)
-                    start = encode_full(profile, hybrid.PHASE7_START7_AUTH, sid+public)
+                if profile == r.V12:
+                    await v12_full.begin(client, receive, session, sec)
                 else:
-                    start = encode_full(profile, v1.V1_START_CP3, sid)
-                with measure.phase("ciphertext_transfer"):
-                    await client.write_fragmented_ciphertext(ct)
-                sec = await attest() if profile == r.V11 else None
-                if profile == r.V11:
-                    session.begin(secret, pk, ct, sid, sec=sec)
-                await client.send_control(start)
-                measure.mark("start_sent")
+                    with measure.phase("public_key_transfer"):
+                        pk = bytes(await client.read_fragmented_public_key())
+                    require_link()
+                    r.sized(pk, 1184)
+                    with measure.phase("mlkem_encapsulate"):
+                        ct, ss = encapsulate(pk)
+                    secret = bytearray(ss)
+                    del ss
+                    sid = secrets.token_bytes(16)
+                    if profile == r.V08:
+                        with measure.phase("p256_keygen"):
+                            private = hybrid.generate_p256_private_key()
+                        public = hybrid.serialize_p256_public_key(private)
+                        start = encode_full(profile, hybrid.PHASE7_START7_AUTH, sid+public)
+                    else:
+                        start = encode_full(profile, v1.V1_START_CP3, sid)
+                    with measure.phase("ciphertext_transfer"):
+                        await client.write_fragmented_ciphertext(ct)
+                    sec = await attest() if profile == r.V11 else None
+                    if profile == r.V11:
+                        session.begin(secret, pk, ct, sid, sec=sec)
+                    await client.send_control(start)
+                    measure.mark("start_sent")
                 ready = parse_full(profile, await receive())
                 measure.mark("ready_received")
                 if profile == r.V08:
@@ -195,7 +202,7 @@ async def _exchange(client, profile, store, peer, *, allow_resume, force_full,
                     measure.mark("auth_decision_returned")
                 else:
                     if ready.subtype != v1.V1_READY_CP3 or not hmac.compare_digest(ready.payload, session.th):
-                        raise V1Error("v1.1 READY transcript mismatch")
+                        raise V1Error("READY transcript mismatch")
                     confirmed = True
                 await client.send_control(session.finish_c(authenticated=confirmed))
                 measure.mark("finished_c_sent")
@@ -248,10 +255,12 @@ async def run_session(client, profile, *, store=None, force_full=False, sas_call
     store = TicketStore() if store is None else store
     peer = client.address.upper()
     result = Result(profile)
+    if profile == r.V12 and (negative is not None or replay_finish is not None):
+        raise ValueError("v1.2 supports the ordinary full and resume paths")
     if negative is not None and negative not in NEGATIVE_MODES:
         raise ValueError("unknown resume negative mode")
     if negative == "pre-l4":
-        if profile != r.V11 or (await pairing_backend.inspect_pairing(client)).is_paired:
+        if profile not in (r.V11, r.V12) or (await pairing_backend.inspect_pairing(client)).is_paired:
             raise V1Error("pre-l4 requires v1.1 with both bonds deleted")
         try:
             await client.send_control(r.encode(profile, r.INIT, bytes(96)))
@@ -268,15 +277,20 @@ async def run_session(client, profile, *, store=None, force_full=False, sas_call
 
         async def after_l4(_client, _notifications, _handler, **kwargs):
             result.scenario = kwargs["result"].scenario
-            await _exchange(client, profile, store, peer, allow_resume=result.scenario == "bonded",
+            exchange = _exchange(client, profile, store, peer, allow_resume=result.scenario == "bonded",
                 force_full=force, result=result, sas_callback=None, timeout=timeout,
                 negative=mode, replay_finish=replay_finish)
-            return v1.V1SecurityInfo(4, True, True, True, 16, r.V11)
+            if profile == r.V12:
+                await asyncio.wait_for(exchange, timeout)
+            else:
+                await exchange
+            return v1.V1SecurityInfo(4, True, True, True, 16, profile)
         # Reuse the CP1 WinRT ceremony, peer-preserving reconnect and bond checks.
         try:
             await _run_v1(client, confirm_numeric_comparison=confirm_numeric_comparison,
                 pairing_backend=pairing_backend, pairing_timeout=pairing_timeout,
-                notification_timeout=timeout, post_l4_exchange=after_l4, checkpoint="RESUME")
+                notification_timeout=timeout, post_l4_exchange=after_l4, checkpoint="RESUME",
+                probe_cold_gate=profile != r.V12, retain_notify=profile == r.V12)
         except V1Error as exc:
             if isinstance(exc.__cause__, (r.ResumeError, asyncio.TimeoutError, NegativePassed)):
                 raise exc.__cause__

@@ -40,6 +40,10 @@ firmware/build*/
 benchmarks/results/post_v1/
 benchmarks/results/session_resumption/
 
+# Local research materials and paper drafts
+/docs/research/literature/
+/docs/research/paper/
+
 # Keys (non committare chiavi reali!)
 data/keys/*
 !data/keys/README.md

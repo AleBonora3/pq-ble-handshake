@@ -12,6 +12,10 @@ set(MLKEM_NATIVE_DIR
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mlkem-native/mlkem
 )
 
+target_sources(app PRIVATE ${MLKEM_NATIVE_DIR}/mlkem_native.c)
+if(CONFIG_PQ_PROFILE_V12_SECURITY)
+  target_sources(app PRIVATE src/v12_main.c src/pq_v12.c src/pq_v1_security.c)
+else()
 target_sources(app PRIVATE
     src/main.c
     src/mlkem_session.c
@@ -20,8 +24,8 @@ target_sources(app PRIVATE
     src/pq_phase5.c
     src/pq_phase6.c
     src/pq_phase7.c
-    ${MLKEM_NATIVE_DIR}/mlkem_native.c
-)
+ )
+endif()
 
 # v1.0 profile (firmware/v1_smp_l4_mlkem.conf): BLE SMP Security Mode 1
 # Level 4 gating, Numeric Comparison UI and the PQV1 control framing.

@@ -79,7 +79,7 @@ class BLECentralClient:
 
         # Verify the service exists
         services = self._client.services
-        if not services or SERVICE_UUID.lower() not in str(services).lower():
+        if services.get_service(SERVICE_UUID) is None:
             logger.warning("Custom service %s not found — it may appear after connection.", SERVICE_UUID)
 
         return True

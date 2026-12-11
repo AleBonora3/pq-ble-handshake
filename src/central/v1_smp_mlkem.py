@@ -307,6 +307,7 @@ async def _run_v1(
     result_type=V1CP1Result,
     checkpoint: str = "CP1",
     retain_notify: bool = False,
+    probe_cold_gate: bool = True,
 ) -> V1CP1Result:
     """Run CP1. Raises V1Error / V1NegativeTestPassed; never returns on failure."""
 
@@ -353,11 +354,11 @@ async def _run_v1(
                 "re-run with --v1-unpair-first and clear the DK bonds (BUTTON 3)"
             )
 
-        if scenario == "cold":
+        if scenario == "cold" and probe_cold_gate:
             result.pre_l4_denials = await _run_pre_l4_probes(
                 client, notification_handler
             )
-        else:
+        elif scenario == "bonded":
             logger.info(
                 "Bonded reconnect: pre-L4 probes skipped (Windows restores "
                 "encryption with the stored LTK on the first protected access)"

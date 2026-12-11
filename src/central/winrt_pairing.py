@@ -205,7 +205,7 @@ class _Ceremony:
                 self.pin = str(args.pin)
                 if re.fullmatch(r"[0-9]{6}", self.pin) is None:
                     raise PairingError("Numeric Comparison PIN is not six digits")
-                self.log("PIN received: %s; waiting for human confirmation", self.pin)
+                self.log("Numeric Comparison requested; waiting for human confirmation")
                 self.deferral = args.get_deferral()
                 self.loop.call_soon_threadsafe(self._start_decision, args)
             except Exception as exc:

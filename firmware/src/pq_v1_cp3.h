@@ -22,7 +22,7 @@ struct pq_v1_cp3_handshake {
 struct pq_v1_cp3_application {
 	uint8_t c2p[32];
 	uint8_t p2c[32];
-#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME)
+#if defined(CONFIG_PQ_PROFILE_V11_SMP_L4_MLKEM_RESUME) || defined(CONFIG_PQ_PROFILE_V12_SECURITY)
 	/* Pending until the connection owner commits delivery of FINISHED_P. */
 	uint8_t resume_root[32], full_th[32];
 #endif
